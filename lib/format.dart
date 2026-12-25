@@ -17,6 +17,27 @@ String fmtGbShort(int bytes) {
   return v.toStringAsFixed(2);
 }
 
+/// الساعة والدقيقة من وقت بالمللي ثانية: «14:35».
+String fmtClock(int millis) {
+  if (millis <= 0) return '—';
+  final DateTime d = DateTime.fromMillisecondsSinceEpoch(millis);
+  final String h = d.hour < 10 ? '0${d.hour}' : '${d.hour}';
+  final String m = d.minute < 10 ? '0${d.minute}' : '${d.minute}';
+  return '$h:$m';
+}
+
+/// مدة بالمللي ثانية بشكل مفهوم: «3 ساعة 12 دقيقة».
+String fmtDuration(int millis) {
+  if (millis <= 0) return '—';
+  final int totalMinutes = millis ~/ 60000;
+  final int days = totalMinutes ~/ (60 * 24);
+  final int hours = (totalMinutes ~/ 60) % 24;
+  final int minutes = totalMinutes % 60;
+  if (days > 0) return '$days يوم $hours ساعة';
+  if (hours > 0) return '$hours ساعة $minutes دقيقة';
+  return '$minutes دقيقة';
+}
+
 /// تاريخ مختصر بالعربي: «12 ديسمبر».
 String fmtDayMonthAr(DateTime d) => '${d.day} ${monthNameAr(d.month)}';
 

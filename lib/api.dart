@@ -69,6 +69,15 @@ class QuotaState {
     required this.rawUidTx,
     required this.rawUidError,
     required this.lastCum,
+    required this.todayRx,
+    required this.todayTx,
+    required this.todayError,
+    required this.lastDelta,
+    required this.ticks,
+    required this.lastTickAt,
+    required this.elapsedRealtime,
+    required this.uid,
+    required this.packageName,
   });
 
   final int usedBytes;
@@ -139,6 +148,25 @@ class QuotaState {
 
   /// آخر قراية تراكمية اتخزنت (اللي بنحسب عليها الفرق). -1 يعني لسه مفيش.
   final int lastCum;
+
+  /// قراية عدادات الواي فاي للجهاز من أول النهاردة.
+  final int todayRx;
+  final int todayTx;
+  final String todayError;
+
+  /// الفرق اللي اتضاف في آخر نبضة.
+  final int lastDelta;
+
+  /// عدد النبضات من أول ما التطبيق اتثبّت، ووقت آخر نبضة.
+  final int ticks;
+  final int lastTickAt;
+
+  /// وقت تشغيل الجهاز من غير نوم (SystemClock.elapsedRealtime).
+  final int elapsedRealtime;
+
+  /// uid التطبيق والباكدج اللي بنستعلم بيهم.
+  final int uid;
+  final String packageName;
 
   bool get hasRenewDay => renewDay >= 1 && renewDay <= 31;
 
@@ -221,6 +249,15 @@ class QuotaState {
     rawUidTx: -1,
     rawUidError: '',
     lastCum: -1,
+    todayRx: -1,
+    todayTx: -1,
+    todayError: '',
+    lastDelta: -1,
+    ticks: 0,
+    lastTickAt: 0,
+    elapsedRealtime: 0,
+    uid: 0,
+    packageName: '',
   );
 
   factory QuotaState.fromMap(Map<dynamic, dynamic> m) {
@@ -297,6 +334,15 @@ class QuotaState {
       rawUidTx: _asInt(m['rawUidTx']),
       rawUidError: _asStr(m['rawUidError']),
       lastCum: _asInt(m['lastCum']),
+      todayRx: _asInt(m['todayRx']),
+      todayTx: _asInt(m['todayTx']),
+      todayError: _asStr(m['todayError']),
+      lastDelta: _asInt(m['lastDelta']),
+      ticks: _asInt(m['ticks']),
+      lastTickAt: _asInt(m['lastTickAt']),
+      elapsedRealtime: _asInt(m['elapsedRealtime']),
+      uid: _asInt(m['uid']),
+      packageName: _asStr(m['packageName']),
     );
   }
 }

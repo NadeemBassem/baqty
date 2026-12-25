@@ -496,7 +496,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Text(
             target > 0
                 ? '${fmtGbShort(bytes)} من ${fmtGbShort(target.round())} جيجا'
-                : 'مفيش باقة محددة',
+                : 'حدد الباقة الأول',
             textAlign: TextAlign.center,
             style: const TextStyle(
                 color: kText, fontSize: 16, fontWeight: FontWeight.w700),
@@ -607,6 +607,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!_s.counting) return 'العدّ متوقف من الإعدادات';
     if (_s.isHome && !_s.usageAccess) {
       return 'محتاجين إذن «الوصول للاستخدام» عشان نعدّ';
+    }
+    if (_s.isHome && _s.rawError.isNotEmpty) {
+      return 'قراية العدادات فشلت — التفاصيل في الإعدادات › التشخيص';
     }
     if (_s.isHome) {
       return _s.homeViaRouter ? 'بيعدّ دلوقتي (من الراوتر)' : 'بيعدّ دلوقتي';
@@ -939,17 +942,36 @@ class _SettingsPageState extends State<SettingsPage> {
           _diagRow('إذن الوصول للاستخدام',
               _s.usageAccess ? 'ممنوح' : 'مش ممنوح — من غيره مفيش عدّ'),
           _diagRow(
-              'قراية العدادات (rx+tx)',
-              _s.rawError.isNotEmpty
-                  ? _s.rawError
-                  : (_s.rawTotal < 0 ? 'مش متاحة' : fmtBytes(_s.rawTotal))),
+              'حالة قراية العدادات',
+              _s.rawError.isNotEmpty ? 'فشلت: ${_s.rawError}' : 'تمام'),
+          _diagRow('rx الجهاز (الدورة)',
+              _s.rawRx < 0 ? 'مش متاحة' : fmtBytes(_s.rawRx)),
+          _diagRow('tx الجهاز (الدورة)',
+              _s.rawTx < 0 ? 'مش متاحة' : fmtBytes(_s.rawTx)),
           _diagRow(
-              'قراية التطبيق لوحده',
+              'rx الجهاز (النهاردة)',
+              _s.todayError.isNotEmpty
+                  ? 'فشلت: ${_s.todayError}'
+                  : (_s.todayRx < 0 ? 'مش متاحة' : fmtBytes(_s.todayRx))),
+          _diagRow('tx الجهاز (النهاردة)',
+              _s.todayTx < 0 ? 'مش متاحة' : fmtBytes(_s.todayTx)),
+          _diagRow(
+              'rx التطبيق (uid)',
               _s.rawUidError.isNotEmpty
-                  ? _s.rawUidError
-                  : fmtBytes(_s.rawUidRx + _s.rawUidTx)),
+                  ? 'فشلت: ${_s.rawUidError}'
+                  : (_s.rawUidRx < 0 ? 'مش متاحة' : fmtBytes(_s.rawUidRx))),
+          _diagRow('tx التطبيق (uid)',
+              _s.rawUidTx < 0 ? 'مش متاحة' : fmtBytes(_s.rawUidTx)),
+          _diagRow('الفرق من آخر نبضة',
+              _s.lastDelta < 0 ? 'لسه مفيش' : fmtBytes(_s.lastDelta)),
           _diagRow('آخر قراية متخزنة',
               _s.lastCum < 0 ? 'لسه مفيش' : fmtBytes(_s.lastCum)),
+          _diagRow('عدد النبضات', '${_s.ticks}'),
+          _diagRow('وقت آخر نبضة',
+              _s.lastTickAt == 0 ? 'لسه مفيش' : fmtClock(_s.lastTickAt)),
+          _diagRow('ساعة التشغيل', fmtDuration(_s.elapsedRealtime)),
+          _diagRow('uid التطبيق', '${_s.uid}'),
+          _diagRow('اسم الباكدج', _s.packageName.isEmpty ? '—' : _s.packageName),
           _diagRow('يوم التجديد',
               _s.hasRenewDay ? '${_s.renewDay}' : 'مش محدد (شهر ميلادي)'),
           _diagRow('بداية الدورة', fmtDayMonthAr(_s.cycleStartDate)),

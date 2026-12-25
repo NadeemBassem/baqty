@@ -77,6 +77,10 @@ object QuotaCore {
     @Volatile var transportSsid: String = ""
     const val KEY_LAST_AT = "last_at"
     const val KEY_DAILY = "daily"
+    // عدّاد النبضات ووقت آخر نبضة والفرق الأخير — للتشخيص.
+    const val KEY_TICKS = "ticks"
+    const val KEY_TICK_AT = "tick_at"
+    const val KEY_LAST_DELTA = "last_delta"
 
     /** لو الخدمة اتأخرت أكتر من كده (النظام وقّفها) بنبدأ عدّ جديد بدل ما نحسب فترة مش متأكدين منها. */
     private const val MAX_GAP_MS = 10 * 60 * 1000L
@@ -172,6 +176,17 @@ object QuotaCore {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return daysBetween(cal.timeInMillis, cycleEnd(now, day))
+    }
+
+    /** أول لحظة في النهاردة (بالساعة المحلية). */
+    fun startOfToday(now: Long): Long {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
     }
 
     fun dayKey(now: Long): String {
@@ -866,6 +881,11 @@ object QuotaCore {
         ensureCycle(c)
         val p = prefs(c)
         val now = System.currentTimeMillis()
+        // كل نداء = نبضة، بنعدها عشان نعرف من التشخيص إذا كان العدّ شغال أصلاً.
+        p.edit()
+            .putLong(KEY_TICKS, p.getLong(KEY_TICKS, 0L) + 1L)
+            .putLong(KEY_TICK_AT, now)
+            .apply()
         val w = wifiInfo(c)
         val home = isHomeNow(c, w, false)
 
@@ -895,6 +915,7 @@ object QuotaCore {
                 .putLong(KEY_USED, used)
                 .putLong(KEY_LAST, cum)
                 .putLong(KEY_LAST_AT, now)
+                .putLong(KEY_LAST_DELTA, delta)
                 .apply()
         } else {
             // مش على شبكة البيت: بنصفّر نقطة البداية، فمفيش أي بايت من بره هيتحسب.
@@ -963,6 +984,7 @@ object QuotaCore {
         val cycleTo = dayKey(cEnd - 1L)
         val raw = wifiReading(c, cStart)
         val rawUid = uidWifiReading(c, cStart)
+        val rawToday = wifiReading(c, startOfToday(nowMs))
         val todayK = dayKey(nowMs)
         val weekStartKey = dayKey(nowMs - 6L * 24L * 60L * 60L * 1000L)
         var todayBytes = 0L
@@ -1026,7 +1048,16 @@ object QuotaCore {
             "rawUidRx" to rawUid.rx,
             "rawUidTx" to rawUid.tx,
             "rawUidError" to rawUid.error,
+            "todayRx" to rawToday.rx,
+            "todayTx" to rawToday.tx,
+            "todayError" to rawToday.error,
             "lastCum" to p.getLong(KEY_LAST, -1L),
+            "lastDelta" to p.getLong(KEY_LAST_DELTA, -1L),
+            "ticks" to p.getLong(KEY_TICKS, 0L),
+            "lastTickAt" to p.getLong(KEY_TICK_AT, 0L),
+            "elapsedRealtime" to android.os.SystemClock.elapsedRealtime(),
+            "uid" to Process.myUid(),
+            "packageName" to c.packageName,
             "now" to nowMs
         )
     }
