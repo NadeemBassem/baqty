@@ -81,6 +81,10 @@ object QuotaCore {
     const val KEY_TICKS = "ticks"
     const val KEY_TICK_AT = "tick_at"
     const val KEY_LAST_DELTA = "last_delta"
+    // بداية يدوية من نص الدورة: «باقي منها كام جيجا».
+    const val KEY_MANUAL = "manual_start"
+    const val KEY_MANUAL_AT = "manual_start_at"
+    const val KEY_MANUAL_REMAIN = "manual_remain"
 
     /** لو الخدمة اتأخرت أكتر من كده (النظام وقّفها) بنبدأ عدّ جديد بدل ما نحسب فترة مش متأكدين منها. */
     private const val MAX_GAP_MS = 10 * 60 * 1000L
@@ -240,6 +244,8 @@ object QuotaCore {
                 .putString(KEY_MONTH, monthKey())
                 .putLong(KEY_USED, 0L)
                 .putLong(KEY_LAST, -1L)
+                .putBoolean(KEY_MANUAL, false)
+                .putLong(KEY_MANUAL_REMAIN, -1L)
                 .putString(KEY_NOTIFIED, "")
                 .apply()
         }
@@ -928,6 +934,30 @@ object QuotaCore {
         prefs(c).edit().putLong(KEY_QUOTA, bytes).apply()
     }
 
+    /**
+     * بيحفظ الباقة، ولو المستخدم كتب «باقي منها» بيبدأ العدّ من الرقم ده:
+     * المستهلك = الباقة ناقص الباقي، وأول قراية بعد كده بتبقى نقطة الصفر
+     * (بنرمي آخر قراية، فمفيش فرق قديم بيتحسب).
+     */
+    fun setQuotaStart(c: Context, quota: Long, remain: Long) {
+        val q = if (quota < 0L) 0L else quota
+        val p = prefs(c)
+        if (q <= 0L || remain < 0L) {
+            p.edit().putLong(KEY_QUOTA, q).apply()
+            return
+        }
+        val r = if (remain > q) q else remain
+        p.edit()
+            .putLong(KEY_QUOTA, q)
+            .putLong(KEY_USED, q - r)
+            .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_AT, 0L)
+            .putBoolean(KEY_MANUAL, true)
+            .putLong(KEY_MANUAL_AT, System.currentTimeMillis())
+            .putLong(KEY_MANUAL_REMAIN, r)
+            .apply()
+    }
+
     fun setCounting(c: Context, on: Boolean) {
         prefs(c).edit().putBoolean(KEY_COUNTING, on).putLong(KEY_LAST, -1L).apply()
         if (on) startService(c) else stopService(c)
@@ -942,6 +972,8 @@ object QuotaCore {
             .putLong(KEY_LAST_AT, 0L)
             .putString(KEY_MONTH, monthKey())
             .putString(KEY_CYCLE, dayKey(cycleStart(c)))
+            .putBoolean(KEY_MANUAL, false)
+            .putLong(KEY_MANUAL_REMAIN, -1L)
             .putString(KEY_NOTIFIED, "")
             .apply()
     }
@@ -1056,6 +1088,9 @@ object QuotaCore {
             "ticks" to p.getLong(KEY_TICKS, 0L),
             "lastTickAt" to p.getLong(KEY_TICK_AT, 0L),
             "elapsedRealtime" to android.os.SystemClock.elapsedRealtime(),
+            "manualStart" to p.getBoolean(KEY_MANUAL, false),
+            "manualStartAt" to p.getLong(KEY_MANUAL_AT, 0L),
+            "manualRemain" to p.getLong(KEY_MANUAL_REMAIN, -1L),
             "uid" to Process.myUid(),
             "packageName" to c.packageName,
             "now" to nowMs

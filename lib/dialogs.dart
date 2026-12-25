@@ -3,13 +3,28 @@ import 'api.dart';
 import 'format.dart';
 import 'theme.dart';
 
-/// نافذة تحديد الباقة الشهرية بالجيجا.
-Future<int?> showQuotaDialog(BuildContext context, int currentBytes) {
-  final TextEditingController controller = TextEditingController(
-    text: currentBytes > 0 ? fmtGbShort(currentBytes) : '',
+/// اللي رجع من نافذة الباقة. [remainBytes] = -1 معناها المستخدم مكتبش «باقي منها».
+class QuotaInput {
+  const QuotaInput({required this.quotaBytes, required this.remainBytes});
+  final int quotaBytes;
+  final int remainBytes;
+}
+
+/// نافذة تحديد الباقة: «الباقة كلها» و«باقي منها» (اختيارية).
+Future<QuotaInput?> showQuotaDialog(
+  BuildContext context,
+  int currentQuota,
+  int currentRemain,
+) {
+  final TextEditingController quotaCtrl = TextEditingController(
+    text: currentQuota > 0 ? fmtGbShort(currentQuota) : '',
   );
-  String? error;
-  return showDialog<int>(
+  final TextEditingController remainCtrl = TextEditingController(
+    text: currentRemain > 0 ? fmtGbShort(currentRemain) : '',
+  );
+  String? quotaError;
+  String? remainError;
+  return showDialog<QuotaInput>(
     context: context,
     builder: (BuildContext ctx) {
       return StatefulBuilder(
@@ -17,27 +32,53 @@ Future<int?> showQuotaDialog(BuildContext context, int currentBytes) {
           return AlertDialog(
             backgroundColor: kSurface,
             title: const Text('الباقة'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const Text('اكتب باقة النت بتاعتك بالجيجا في الشهر أو الدورة',
-                    style: TextStyle(color: kMuted, fontSize: 14)),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  style: const TextStyle(color: kText, fontSize: 22),
-                  decoration: InputDecoration(
-                    suffixText: 'جيجا',
-                    errorText: error,
-                    filled: true,
-                    fillColor: kSurface2,
-                    border: const OutlineInputBorder(),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const Text('اكتب باقة النت بتاعتك بالجيجا',
+                      style: TextStyle(color: kMuted, fontSize: 14)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: quotaCtrl,
+                    autofocus: true,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    style: const TextStyle(color: kText, fontSize: 20),
+                    decoration: InputDecoration(
+                      labelText: 'الباقة كلها',
+                      suffixText: 'جيجا',
+                      errorText: quotaError,
+                      filled: true,
+                      fillColor: kSurface2,
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: remainCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    style: const TextStyle(color: kText, fontSize: 20),
+                    decoration: InputDecoration(
+                      labelText: 'باقي منها (اختياري)',
+                      suffixText: 'جيجا',
+                      errorText: remainError,
+                      filled: true,
+                      fillColor: kSurface2,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'لو بتستخدم التطبيق في نص الشهر، اكتب باقي منها كام جيجا دلوقتي، '
+                    'وإحنا نبدأ العدّ من الرقم ده. لو سيبتها فاضية، بنفترض إن الباقة '
+                    'كاملة من أول الدورة.',
+                    style: TextStyle(color: kMuted, fontSize: 12, height: 1.6),
+                  ),
+                ],
+              ),
             ),
             actions: <Widget>[
               TextButton(
@@ -45,20 +86,40 @@ Future<int?> showQuotaDialog(BuildContext context, int currentBytes) {
                 child: const Text('إلغاء', style: TextStyle(color: kMuted)),
               ),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: kLime, foregroundColor: Colors.black),
+                style: FilledButton.styleFrom(
+                    backgroundColor: kLime, foregroundColor: Colors.black),
                 onPressed: () {
-                  final String raw = controller.text.trim().replaceAll(',', '.');
-                  final double? gb = double.tryParse(raw);
+                  final double? gb = double.tryParse(
+                      quotaCtrl.text.trim().replaceAll(',', '.'));
                   if (gb == null || gb <= 0) {
-                    setLocal(() => error = 'اكتب رقم أكبر من صفر');
+                    setLocal(() => quotaError = 'اكتب رقم أكبر من صفر');
                     return;
                   }
                   if (gb > 5000) {
-                    setLocal(() => error = 'رقم كبير أوي');
+                    setLocal(() => quotaError = 'رقم كبير أوي');
                     return;
                   }
-                  final int bytes = (gb * 1024 * 1024 * 1024).round();
-                  Navigator.pop(ctx, bytes);
+                  final int quotaBytes = (gb * 1024 * 1024 * 1024).round();
+                  final String remainRaw =
+                      remainCtrl.text.trim().replaceAll(',', '.');
+                  int remainBytes = -1;
+                  if (remainRaw.isNotEmpty) {
+                    final double? rem = double.tryParse(remainRaw);
+                    if (rem == null || rem < 0) {
+                      setLocal(() => remainError = 'اكتب رقم صح أو سيبها فاضية');
+                      return;
+                    }
+                    if (rem > gb) {
+                      setLocal(() => remainError = 'الباقي أكبر من الباقة');
+                      return;
+                    }
+                    remainBytes = (rem * 1024 * 1024 * 1024).round();
+                  }
+                  Navigator.pop(
+                    ctx,
+                    QuotaInput(
+                        quotaBytes: quotaBytes, remainBytes: remainBytes),
+                  );
                 },
                 child: const Text('حفظ'),
               ),

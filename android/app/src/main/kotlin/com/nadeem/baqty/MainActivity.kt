@@ -29,7 +29,12 @@ class MainActivity : FlutterActivity() {
                     "state" -> result.success(QuotaCore.stateMap(this))
                     "setQuota" -> {
                         val bytes = (call.argument<Number>("bytes") ?: 0).toLong()
-                        QuotaCore.setQuota(this, if (bytes < 0) 0 else bytes)
+                        val remain = (call.argument<Number>("remain") ?: -1).toLong()
+                        QuotaCore.setQuotaStart(
+                            this,
+                            if (bytes < 0) 0 else bytes,
+                            remain
+                        )
                         result.success(true)
                     }
                     "addNetwork" -> {

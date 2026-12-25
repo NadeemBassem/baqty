@@ -87,11 +87,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _editQuota() async {
-    final int? bytes = await showQuotaDialog(context, _s.quotaBytes);
-    if (bytes == null) return;
-    await Baqty.setQuota(bytes);
+    final QuotaInput? input =
+        await showQuotaDialog(context, _s.quotaBytes, _s.remainingBytes);
+    if (input == null) return;
+    await Baqty.setQuota(input.quotaBytes, remain: input.remainBytes);
     await _refresh();
-    _say('اتحفظت الباقة');
+    _say(input.remainBytes >= 0
+        ? 'اتحفظت الباقة — بدأنا من ${fmtGbShort(input.remainBytes)} جيجا باقي'
+        : 'اتحفظت الباقة');
   }
 
   Future<void> _addCurrent() async {
@@ -531,6 +534,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             textAlign: TextAlign.center,
             style: const TextStyle(color: kMuted, fontSize: 12),
           ),
+          if (_s.manualStart) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              'بدأت من ${fmtGbShort(_s.manualRemain)} جيجا باقي — من '
+              '${fmtDayMonthAr(DateTime.fromMillisecondsSinceEpoch(_s.manualStartAt))}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: kWarn, fontSize: 12),
+            ),
+          ],
           if (!_s.hasQuota) ...<Widget>[
             const SizedBox(height: 14),
             FilledButton(
@@ -814,10 +826,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   trailing: const Icon(Icons.chevron_left, color: kMuted),
                   onTap: () async {
-                    final int? bytes =
-                        await showQuotaDialog(context, _s.quotaBytes);
-                    if (bytes == null) return;
-                    await Baqty.setQuota(bytes);
+                    final QuotaInput? input = await showQuotaDialog(
+                        context, _s.quotaBytes, _s.remainingBytes);
+                    if (input == null) return;
+                    await Baqty.setQuota(input.quotaBytes,
+                        remain: input.remainBytes);
                     await _load();
                   },
                 ),

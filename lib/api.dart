@@ -76,6 +76,9 @@ class QuotaState {
     required this.ticks,
     required this.lastTickAt,
     required this.elapsedRealtime,
+    required this.manualStart,
+    required this.manualStartAt,
+    required this.manualRemain,
     required this.uid,
     required this.packageName,
   });
@@ -163,6 +166,11 @@ class QuotaState {
 
   /// وقت تشغيل الجهاز من غير نوم (SystemClock.elapsedRealtime).
   final int elapsedRealtime;
+
+  /// بداية يدوية من نص الدورة: المستخدم كتب «باقي منها» كام.
+  final bool manualStart;
+  final int manualStartAt;
+  final int manualRemain;
 
   /// uid التطبيق والباكدج اللي بنستعلم بيهم.
   final int uid;
@@ -256,6 +264,9 @@ class QuotaState {
     ticks: 0,
     lastTickAt: 0,
     elapsedRealtime: 0,
+    manualStart: false,
+    manualStartAt: 0,
+    manualRemain: -1,
     uid: 0,
     packageName: '',
   );
@@ -341,6 +352,9 @@ class QuotaState {
       ticks: _asInt(m['ticks']),
       lastTickAt: _asInt(m['lastTickAt']),
       elapsedRealtime: _asInt(m['elapsedRealtime']),
+      manualStart: _asBool(m['manualStart']),
+      manualStartAt: _asInt(m['manualStartAt']),
+      manualRemain: _asInt(m['manualRemain']),
       uid: _asInt(m['uid']),
       packageName: _asStr(m['packageName']),
     );
@@ -367,7 +381,9 @@ class Baqty {
     return QuotaState.empty;
   }
 
-  static Future<void> setQuota(int bytes) => _call('setQuota', <String, dynamic>{'bytes': bytes});
+  /// [remain] = -1 معناها مفيش «باقي منها»، فبنبدأ من صفر مستهلك.
+  static Future<void> setQuota(int bytes, {int remain = -1}) =>
+      _call('setQuota', <String, dynamic>{'bytes': bytes, 'remain': remain});
   static Future<void> addNetwork(String ssid, String bssid) =>
       _call('addNetwork', <String, dynamic>{'ssid': ssid, 'bssid': bssid});
   static Future<void> removeNetwork(String ssid) =>
