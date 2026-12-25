@@ -45,6 +45,7 @@ class QuotaState {
     required this.probeRealm,
     required this.probeSize,
     required this.probePort,
+    required this.probeError,
     required this.routerModel,
     required this.ssidTransport,
     required this.ssidWifiManager,
@@ -83,6 +84,7 @@ class QuotaState {
   final String probeRealm;
   final int probeSize;
   final int probePort;
+  final String probeError;
   final String routerModel;
   final String ssidTransport;
   final String ssidWifiManager;
@@ -137,6 +139,7 @@ class QuotaState {
     probeRealm: '',
     probeSize: 0,
     probePort: 0,
+    probeError: '',
     routerModel: '',
     ssidTransport: '',
     ssidWifiManager: '',
@@ -202,6 +205,7 @@ class QuotaState {
       probeRealm: _asStr(m['probeRealm']),
       probeSize: _asInt(m['probeSize']),
       probePort: _asInt(m['probePort']),
+      probeError: _asStr(m['probeError']),
       routerModel: _asStr(m['routerModel']),
       ssidTransport: _asStr(m['ssidTransport']),
       ssidWifiManager: _asStr(m['ssidWifiManager']),

@@ -66,6 +66,7 @@ object QuotaCore {
     @Volatile var probeRealm: String = ""
     @Volatile var probeSize: Int = 0
     @Volatile var probePort: Int = 0
+    @Volatile var probeError: String = ""
     @Volatile private var probeBusy: Boolean = false
     @Volatile private var lastProbeStart: Long = 0L
     @Volatile var transportSsid: String = ""
@@ -441,42 +442,101 @@ object QuotaCore {
         probeRealm = ""
         probeSize = 0
         probePort = 0
+        probeError = ""
         if (ip.isEmpty()) return false
-        for (port in intArrayOf(80, 8080)) {
+        if (!privateIp(ip)) {
+            probeError = "gateway مش عنوان محلي: " + ip
+            return false
+        }
+        for (port in intArrayOf(80, 8080, 443, 8443)) {
             if (probeOne(ip, port, timeoutMs)) return true
         }
         return false
     }
 
+    private fun privateIp(ip: String): Boolean {
+        val parts = ip.split(".")
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        if (a == 10) return true
+        if (a == 192 && b == 168) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 127) return true
+        if (a == 169 && b == 254) return true
+        return false
+    }
+
+    private fun insecureTrust(): javax.net.ssl.SSLSocketFactory {
+        val tm = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(
+                chain: Array<java.security.cert.X509Certificate>?,
+                authType: String?
+            ) {
+            }
+
+            override fun checkServerTrusted(
+                chain: Array<java.security.cert.X509Certificate>?,
+                authType: String?
+            ) {
+            }
+
+            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
+                arrayOf()
+        }
+        val ctx = javax.net.ssl.SSLContext.getInstance("TLS")
+        ctx.init(null, arrayOf<javax.net.ssl.TrustManager>(tm), java.security.SecureRandom())
+        return ctx.socketFactory
+    }
+
     private fun probeOne(ip: String, port: Int, timeoutMs: Int): Boolean {
+        val https = port == 443 || port == 8443
+        val scheme = if (https) "https" else "http"
         var conn: HttpURLConnection? = null
         try {
-            val url = URL("http://" + ip + ":" + port + "/")
+            val url = URL(scheme + "://" + ip + ":" + port + "/")
             conn = url.openConnection() as HttpURLConnection
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                conn.sslSocketFactory = insecureTrust()
+                conn.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+            }
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = false
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Baqty/1.0")
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "Chrome/120.0 Mobile Safari/537.36"
+            )
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
             val code = conn.responseCode
             val server = conn.getHeaderField("Server") ?: ""
             val auth = conn.getHeaderField("WWW-Authenticate") ?: ""
             var body = readBody(conn, 16000)
             var finalCode = code
-            // لو الراوتر بيرد بريدايركت، بنمشي خطوة واحدة عشان نوصل لصفحة اللوجين
-            // وناخد بصمة من محتواها (أقوى بكتير من كود الريدايركت لوحده).
             val loc = conn.getHeaderField("Location") ?: ""
             if (code in 300..399 && loc.isNotEmpty()) {
                 val path = cleanLocation(loc)
                 if (path.isNotEmpty()) {
                     var conn2: HttpURLConnection? = null
                     try {
-                        conn2 = URL("http://" + ip + ":" + port + path).openConnection() as HttpURLConnection
+                        conn2 = URL(scheme + "://" + ip + ":" + port + path)
+                            .openConnection() as HttpURLConnection
+                        if (conn2 is javax.net.ssl.HttpsURLConnection) {
+                            conn2.sslSocketFactory = insecureTrust()
+                            conn2.hostnameVerifier =
+                                javax.net.ssl.HostnameVerifier { _, _ -> true }
+                        }
                         conn2.connectTimeout = timeoutMs
                         conn2.readTimeout = timeoutMs
                         conn2.instanceFollowRedirects = false
                         conn2.requestMethod = "GET"
-                        conn2.setRequestProperty("User-Agent", "Baqty/1.0")
+                        conn2.setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                                "Chrome/120.0 Mobile Safari/537.36"
+                        )
                         finalCode = conn2.responseCode
                         val b2 = readBody(conn2, 16000)
                         if (b2.isNotEmpty()) body = b2
@@ -503,13 +563,17 @@ object QuotaCore {
             probeModel = model
             probeRealm = realm
             probeSize = body.length
+            probeError = ""
             probeHash = sha1(
-                code.toString() + "|" + finalCode + "|" + server + "|" + title + "|" + realm + "|" + model
+                code.toString() + "|" + finalCode + "|" + server + "|" + title + "|" +
+                    realm + "|" + model
             )
             probeOk = probeHash.isNotEmpty()
             return probeOk
         } catch (e: Exception) {
             probeCode = -1
+            probePort = port
+            probeError = e.javaClass.simpleName + ": " + (e.message ?: "")
             return false
         } finally {
             try {
@@ -554,7 +618,7 @@ object QuotaCore {
         val saved = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
         if (saved.isEmpty()) return false
         if (!probeOk || probeHash != saved) return false
-        return (System.currentTimeMillis() - probeAt) < 180_000L
+        return (System.currentTimeMillis() - probeAt) < 600_000L
     }
 
     /** مطابقة حقيقية بفحص الراوتر (بتعمل شبكة، تُنادى من خيط الخلفية بس). */
@@ -675,7 +739,7 @@ object QuotaCore {
         val p = prefs(c)
         val now = System.currentTimeMillis()
         val w = wifiInfo(c)
-        val home = isHomeNow(c, w, true)
+        val home = isHomeNow(c, w, false)
 
         if (!p.getBoolean(KEY_COUNTING, true)) {
             p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
@@ -807,6 +871,7 @@ object QuotaCore {
             "probeRealm" to probeRealm,
             "probeSize" to probeSize,
             "probePort" to probePort,
+            "probeError" to probeError,
             "routerModel" to (p.getString(KEY_ROUTER_MODEL, "") ?: ""),
             "ssidTransport" to transportSsid,
             "ssidWifiManager" to wmSsid,

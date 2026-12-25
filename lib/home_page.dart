@@ -115,7 +115,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _registerRouter() async {
     final bool ok = await Baqty.registerRouter();
     await _refresh();
-    _say(ok ? 'سجّلنا راوتر البيت' : 'مش قادرين نوصل لصفحة الراوتر دلوقتي');
+    if (ok) {
+      _say('سجّلنا راوتر البيت');
+      return;
+    }
+    final String err = _s.probeError;
+    _say(err.isEmpty
+        ? 'مش قادرين نوصل لصفحة الراوتر دلوقتي'
+        : 'مش قادرين نوصل لصفحة الراوتر — $err');
   }
 
   int _periodBytes() {
@@ -902,6 +909,8 @@ class _SettingsPageState extends State<SettingsPage> {
           _diagRow('اسم الصفحة', _s.probeTitle.isEmpty ? '—' : _s.probeTitle),
           _diagRow('السيرفر', _s.probeServer.isEmpty ? '—' : _s.probeServer),
           _diagRow('البورت', _s.probePort == 0 ? '—' : '${_s.probePort}'),
+          _diagRow('رسالة الخطأ',
+              _s.probeError.isEmpty ? '—' : _s.probeError),
           _diagRow('الموديل', _s.probeModel.isEmpty ? '—' : _s.probeModel),
           _diagRow('الـ realm', _s.probeRealm.isEmpty ? '—' : _s.probeRealm),
           _diagRow('حجم الرد', _s.probeSize == 0 ? '—' : '${_s.probeSize}'),

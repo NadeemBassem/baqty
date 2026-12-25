@@ -27,7 +27,10 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- التطبيق بيروح لعنوان الراوتر المحلي بس (بنفحص إنه عنوان محلي في الكود)،
+         والراوترات المحلية كلها HTTP مش مشفّر، فمسموح هنا بس. -->
     <application
+        android:usesCleartextTraffic="true"
         android:label="باقتي"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"

@@ -49,9 +49,24 @@ class QuotaService : Service() {
         registerNetwork()
     }
 
+    // فحص الراوتر بيحصل مرة عند تشغيل الخدمة ومرة عند تغيّر الشبكة، أو بالزرار اليدوي.
+    private val probeOnce = object : Runnable {
+        override fun run() {
+            try {
+                if (QuotaCore.routerRegistered(this@QuotaService)) {
+                    val ip = QuotaCore.gatewayIp(this@QuotaService)
+                    if (ip.isNotEmpty()) QuotaCore.probeRouter(ip, 1500)
+                }
+            } catch (e: Exception) {
+            }
+            step()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         worker.removeCallbacks(ticker)
-        worker.post(ticker)
+        worker.removeCallbacks(probeOnce)
+        worker.post(probeOnce)
         return START_STICKY
     }
 
@@ -226,7 +241,8 @@ class QuotaService : Service() {
         if (now - lastPoke < 2000L) return
         lastPoke = now
         worker.removeCallbacks(ticker)
-        worker.post(ticker)
+        worker.removeCallbacks(probeOnce)
+        worker.post(probeOnce)
     }
 
     private fun gb(bytes: Long): String {
