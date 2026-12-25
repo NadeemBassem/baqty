@@ -193,24 +193,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _wifiFixCard() {
-    final bool needPerm = !_s.locationGranted || !_s.nearbyGranted;
-    final bool needServices = !_s.locationEnabled;
+    final bool needNearby = _s.requiredPermission == 'nearby';
+    final bool needLocation = _s.requiredPermission == 'location';
+    final bool needServices = needLocation && !_s.locationEnabled;
 
     String title;
     String body;
-    if (needPerm) {
-      title = 'محتاجين إذن عشان نقرا اسم الشبكة';
-      body = 'إنت متصل بالواي فاي، بس أندرويد مش بيدّي اسم الشبكة لأي تطبيق من غير إذن الموقع. '
-          'الإذن ده مش بنستخدمه عشان نعرف مكانك، هو الطريقة الوحيدة اللي بيها نقرا اسم الشبكة '
-          'وعنوان الراوتر (الـ MAC).';
+    if (needNearby) {
+      title = 'محتاجين إذن «الأجهزة القريبة»';
+      body = 'الإذن ده هو اللي بيسمح لنا نقرا اسم شبكة الواي فاي اللي إنت عليها. '
+          'إحنا مش بنقرا موقعك، ومش بنطلب منك تشغّل الـ GPS، ومش بنستخدم مكانك في أي حاجة.';
+    } else if (needLocation) {
+      title = 'محتاجين إذن الموقع (أندرويد ١٢ وأقدم)';
+      body = 'إصدار أندرويد على التليفون أقدم من ١٣، ومفيش فيه إذن تاني يسمح بقراية اسم الشبكة. '
+          'إحنا مش بنقرا موقعك، الإذن ده بس عشان نعرف اسم الشبكة.';
     } else if (needServices) {
       title = 'خدمات الموقع مقفولة في التليفون';
-      body = 'إنت متصل بالواي فاي، بس خدمات الموقع (الـ GPS) مقفولة على مستوى التليفون، '
-          'وأندرويد بيرفض يدّي اسم الشبكة وهي مقفولة. افتحها وهنقرا الاسم على طول.';
+      body = 'على أندرويد ١٢ وأقدم، أندرويد بيرفض يدّي اسم الشبكة وخدمات الموقع مقفولة. '
+          'افتحها وهنقرا الاسم على طول.';
     } else {
       title = 'متصل بالواي فاي بس مش قادرين نقرا اسم الشبكة';
-      body = 'الأذونات وخدمات الموقع مفتوحة، بس التليفون لسه مش بيدّينا الاسم. جرّب تقفل الواي فاي '
-          'وتفتحه تاني، أو استخدم «ضيف شبكة بإيدك» تحت بالاسم والـ MAC.';
+      body = 'الأذونات ممنوحة، بس التليفون لسه مش بيدّينا الاسم. جرّب تقفل الواي فاي وتفتحه تاني، '
+          'أو استخدم «ضيف شبكة بإيدك» تحت بالاسم والـ MAC.';
     }
 
     return Padding(
@@ -227,14 +231,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text(body,
                 style: const TextStyle(color: kMuted, fontSize: 13, height: 1.6)),
             const SizedBox(height: 8),
-            Text(
-              'إذن الموقع: ${_s.locationGranted ? "ممنوح" : "مش ممنوح"} · '
-              'خدمات الموقع: ${_s.locationEnabled ? "مفتوحة" : "مقفولة"}'
-              '${_s.nearbyGranted ? "" : " · إذن الأجهزة القريبة: مش ممنوح"}',
-              style: const TextStyle(color: kMuted, fontSize: 11, height: 1.5),
-            ),
+            Text(_diagLine(),
+                style: const TextStyle(color: kMuted, fontSize: 11, height: 1.5)),
             const SizedBox(height: 12),
-            if (needPerm) ...<Widget>[
+            if (needNearby || needLocation) ...<Widget>[
               FilledButton(
                 style: FilledButton.styleFrom(
                     backgroundColor: kLime, foregroundColor: Colors.black),
@@ -246,18 +246,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 8),
             ],
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                  foregroundColor: kLime, side: const BorderSide(color: kLime)),
-              onPressed: () async {
-                await Baqty.openLocationSettings();
-              },
-              child: const Text('افتح خدمات الموقع'),
-            ),
+            if (needServices)
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: kLime, side: const BorderSide(color: kLime)),
+                onPressed: () async {
+                  await Baqty.openLocationSettings();
+                },
+                child: const Text('افتح خدمات الموقع'),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  String _diagLine() {
+    final String nearby = _s.nearbyGranted ? 'ممنوح' : 'مش ممنوح';
+    final String base = 'أندرويد ${_s.sdkInt} · إذن الأجهزة القريبة: $nearby';
+    if (_s.sdkInt >= 33) return base;
+    return '$base · إذن الموقع: ${_s.locationGranted ? "ممنوح" : "مش ممنوح"}'
+        ' · خدمات الموقع: ${_s.locationEnabled ? "مفتوحة" : "مقفولة"}';
   }
 
   Widget _exceededCard() {
@@ -469,9 +478,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String _wifiLine() {
     if (!_s.wifiConnected) return 'مش متصل بأي واي فاي';
     if (!_s.nameKnown) {
-      if (!_s.locationGranted) return 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
-      if (!_s.locationEnabled) return 'متصل بالواي فاي — خدمات الموقع مقفولة';
-      if (!_s.nearbyGranted) return 'متصل بالواي فاي — محتاجين إذن الأجهزة القريبة';
+      if (_s.requiredPermission == 'nearby') {
+        return 'متصل بالواي فاي — محتاجين إذن «الأجهزة القريبة» عشان نقرا اسم الشبكة';
+      }
+      if (_s.requiredPermission == 'location') {
+        if (!_s.locationEnabled) {
+          return 'متصل بالواي فاي — خدمات الموقع مقفولة (أندرويد ١٢ وأقدم)';
+        }
+        return 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
+      }
       return 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
     }
     return _s.isHome

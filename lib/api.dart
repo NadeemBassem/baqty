@@ -31,6 +31,8 @@ class QuotaState {
     required this.nameKnown,
     required this.locationEnabled,
     required this.nearbyGranted,
+    required this.sdkInt,
+    required this.requiredPermission,
     required this.isHome,
     required this.networks,
     required this.daily,
@@ -51,6 +53,8 @@ class QuotaState {
   final bool nameKnown;
   final bool locationEnabled;
   final bool nearbyGranted;
+  final int sdkInt;
+  final String requiredPermission;
   final bool isHome;
   final List<HomeNetwork> networks;
   final List<DayUsage> daily;
@@ -87,6 +91,8 @@ class QuotaState {
     nameKnown: false,
     locationEnabled: false,
     nearbyGranted: false,
+    sdkInt: 0,
+    requiredPermission: 'none',
     isHome: false,
     networks: <HomeNetwork>[],
     daily: <DayUsage>[],
@@ -134,6 +140,8 @@ class QuotaState {
       nameKnown: _asBool(m['nameKnown']),
       locationEnabled: _asBool(m['locationEnabled']),
       nearbyGranted: _asBool(m['nearbyGranted']),
+      sdkInt: _asInt(m['sdkInt']),
+      requiredPermission: _asStr(m['requiredPermission']),
       isHome: _asBool(m['isHome']),
       networks: nets,
       nowMillis: _asInt(m['now']),

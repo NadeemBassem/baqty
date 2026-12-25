@@ -190,6 +190,18 @@ object QuotaCore {
         }
     }
 
+    /**
+     * الإذن المطلوب فعلاً على إصدار أندرويد ده عشان نقرا اسم الشبكة.
+     * "nearby" على أندرويد ١٣+، و"location" على ١٢ وأقدم، و"none" لو ممنوح.
+     */
+    fun requiredWifiPermission(c: Context): String {
+        return if (Build.VERSION.SDK_INT >= 33) {
+            if (hasNearbyWifi(c)) "none" else "nearby"
+        } else {
+            if (hasLocation(c)) "none" else "location"
+        }
+    }
+
     private fun readable(ssid: String, bssid: String): Boolean {
         return ssid.isNotEmpty() && ssid != "<unknown ssid>" && ssid != "0x" &&
             bssid.isNotEmpty() && bssid != "02:00:00:00:00:00"
@@ -204,37 +216,39 @@ object QuotaCore {
         var ssid = ""
         var bssid = ""
 
-        // الطريقة القديمة، شغالة على كل الإصدارات لو إذن الموقع ممنوح.
-        try {
-            val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val info = wm?.connectionInfo
-            if (info != null) {
-                @Suppress("DEPRECATION")
-                val s = (info.ssid ?: "").trim('"')
-                @Suppress("DEPRECATION")
-                val b = info.bssid ?: ""
-                if (readable(s, b)) {
-                    ssid = s
-                    bssid = b
-                }
-            }
-        } catch (e: Exception) {
-        }
-
-        // الطريقة الحديثة (أندرويد 10+): NetworkCapabilities.transportInfo
-        if (!readable(ssid, bssid) && Build.VERSION.SDK_INT >= 29) {
+        // الطريقة الحديثة الأول (أندرويد 10+): NetworkCapabilities.transportInfo
+        if (Build.VERSION.SDK_INT >= 29) {
             try {
                 val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 val net = cm?.activeNetwork
                 val caps = if (cm != null && net != null) cm.getNetworkCapabilities(net) else null
                 val ti = caps?.transportInfo
                 if (ti is WifiInfo) {
-                    val s = (ti.ssid ?: "").trim('"')
-                    val b = ti.bssid ?: ""
-                    if (readable(s, b)) {
-                        ssid = s
-                        bssid = b
+                    val s1 = (ti.ssid ?: "").trim('"')
+                    val b1 = ti.bssid ?: ""
+                    if (readable(s1, b1)) {
+                        ssid = s1
+                        bssid = b1
+                    }
+                }
+            } catch (e: Exception) {
+            }
+        }
+
+        // وبعدها الطريقة القديمة كخطة بديلة
+        if (!readable(ssid, bssid)) {
+            try {
+                val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                val info = wm?.connectionInfo
+                if (info != null) {
+                    @Suppress("DEPRECATION")
+                    val s2 = (info.ssid ?: "").trim('"')
+                    @Suppress("DEPRECATION")
+                    val b2 = info.bssid ?: ""
+                    if (readable(s2, b2)) {
+                        ssid = s2
+                        bssid = b2
                     }
                 }
             } catch (e: Exception) {
@@ -458,6 +472,8 @@ object QuotaCore {
             "wifiConnected" to w.connected,
             "nameKnown" to w.nameKnown,
             "locationEnabled" to locationServicesOn(c),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "requiredPermission" to requiredWifiPermission(c),
             "nearbyGranted" to hasNearbyWifi(c),
             "isHome" to isHome(c, w.ssid, w.bssid),
             "networks" to nets,

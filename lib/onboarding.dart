@@ -187,12 +187,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
       status = 'مش متصل بأي واي فاي دلوقتي';
     } else if (_s.nameKnown) {
       status = _s.ssid;
-    } else if (!_s.locationGranted) {
-      status = 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
-    } else if (!_s.locationEnabled) {
-      status = 'متصل بالواي فاي — خدمات الموقع مقفولة';
-    } else if (!_s.nearbyGranted) {
-      status = 'متصل بالواي فاي — محتاجين إذن الأجهزة القريبة';
+    } else if (_s.requiredPermission == 'nearby') {
+      status = 'متصل بالواي فاي — محتاجين إذن «الأجهزة القريبة»';
+    } else if (_s.requiredPermission == 'location') {
+      status = _s.locationEnabled
+          ? 'متصل بالواي فاي — محتاجين إذن الموقع (أندرويد ١٢ وأقدم)'
+          : 'متصل بالواي فاي — خدمات الموقع مقفولة';
     } else {
       status = 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
     }
@@ -254,27 +254,29 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 if (_s.wifiConnected && !_s.nameKnown) ...<Widget>[
                   const SizedBox(height: 10),
                   const Text(
-                    'أندرويد مش بيدّي اسم شبكة الواي فاي لأي تطبيق من غير إذن الموقع، '
-                    'ومحتاج كمان خدمات الموقع مفتوحة. الإذن ده مش لمعرفة مكانك.',
+                    'أندرويد مش بيدّي اسم شبكة الواي فاي غير بإذن. مش بنقرا موقعك، '
+                    'ومش بنطلب منك تشغّل الـ GPS — الإذن بس عشان نعرف اسم الشبكة.',
                     style: TextStyle(color: kMuted, fontSize: 12, height: 1.6),
                   ),
                   const SizedBox(height: 10),
-                  if (!_s.locationGranted || !_s.nearbyGranted)
+                  if (_s.requiredPermission != 'none')
                     FilledButton(
                       style: FilledButton.styleFrom(
                           backgroundColor: kLime, foregroundColor: Colors.black),
                       onPressed: _askPermissions,
                       child: const Text('اسمح بالإذن'),
                     ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: kLime, side: const BorderSide(color: kLime)),
-                    onPressed: () async {
-                      await Baqty.openLocationSettings();
-                    },
-                    child: const Text('افتح خدمات الموقع'),
-                  ),
+                  if (_s.requiredPermission == 'location' && !_s.locationEnabled) ...<Widget>[
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: kLime, side: const BorderSide(color: kLime)),
+                      onPressed: () async {
+                        await Baqty.openLocationSettings();
+                      },
+                      child: const Text('افتح خدمات الموقع'),
+                    ),
+                  ],
                 ],
               ],
             ),

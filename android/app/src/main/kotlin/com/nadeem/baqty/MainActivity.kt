@@ -141,17 +141,20 @@ class MainActivity : FlutterActivity() {
 
     private fun askPermissions(result: MethodChannel.Result) {
         val wanted = ArrayList<String>()
-        if (!QuotaCore.hasLocation(this)) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // أندرويد ١٣+ : الأجهزة القريبة بس، من غير أي إذن موقع.
+            if (!QuotaCore.hasNearbyWifi(this)) {
+                wanted.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else if (!QuotaCore.hasLocation(this)) {
+            // أندرويد ١٢ وأقدم: مفيش بديل غير إذن الموقع.
             wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
             wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-        if (Build.VERSION.SDK_INT >= 33 && !QuotaCore.hasNearbyWifi(this)) {
-            wanted.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (wanted.isEmpty()) {
             result.success(true)
