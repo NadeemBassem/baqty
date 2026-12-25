@@ -23,6 +23,8 @@ class QuotaService : Service() {
     private lateinit var worker: Handler
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var lastHome = false
+    private var lastNotifText = ""
+    private var lastPoke = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -38,8 +40,12 @@ class QuotaService : Service() {
         super.onCreate()
         thread.start()
         worker = Handler(thread.looper)
-        createChannels()
-        startForeground(NOTIF_ONGOING, buildOngoing(false))
+        try {
+            createChannels()
+            startForeground(NOTIF_ONGOING, buildOngoing(false))
+        } catch (e: Exception) {
+            // لو الإشعار الثابت اترفض لأي سبب، مش بنخلي الخدمة تقع وتعيد التشغيل.
+        }
         registerNetwork()
     }
 
@@ -61,8 +67,12 @@ class QuotaService : Service() {
     private fun step() {
         val home = QuotaCore.tick(this)
         lastHome = home
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ONGOING, buildOngoing(home))
+        val text = statusText(home)
+        if (text != lastNotifText) {
+            lastNotifText = text
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ONGOING, buildOngoing(home))
+        }
         val p = QuotaCore.prefs(this)
         val quota = p.getLong(QuotaCore.KEY_QUOTA, 0L)
         val used = p.getLong(QuotaCore.KEY_USED, 0L)
@@ -107,16 +117,20 @@ class QuotaService : Service() {
         )
     }
 
-    private fun buildOngoing(home: Boolean): Notification {
+    private fun statusText(home: Boolean): String {
         val p = QuotaCore.prefs(this)
         val used = p.getLong(QuotaCore.KEY_USED, 0L)
         val quota = p.getLong(QuotaCore.KEY_QUOTA, 0L)
-        val text = when {
+        return when {
             quota <= 0L -> "اختار باقة الشهر عشان نبدأ نعدّ"
             used >= quota -> "خلصت الباقة. اضغط عشان تفصل الواي فاي"
             home -> "بيعدّ دلوقتي: ${gb(used)} من ${gb(quota)} جيجا"
             else -> "العدّ واقف لحد ما ترجع شبكة البيت"
         }
+    }
+
+    private fun buildOngoing(home: Boolean): Notification {
+        val text = statusText(home)
         return Notification.Builder(this, CH_ONGOING)
             .setContentTitle("باقتي")
             .setContentText(text)
@@ -207,6 +221,10 @@ class QuotaService : Service() {
     }
 
     private fun poke() {
+        // أقصى نبضة إضافية كل ٢ ثانية، عشان تغيّر الشبكة السريع ميعملش لوب.
+        val now = System.currentTimeMillis()
+        if (now - lastPoke < 2000L) return
+        lastPoke = now
         worker.removeCallbacks(ticker)
         worker.post(ticker)
     }

@@ -216,6 +216,15 @@ class QuotaState {
 class Baqty {
   static const MethodChannel _ch = MethodChannel('baqty/native');
 
+  /// زي state() بس بترجّع null لو حصل خطأ (عشان الواجهة متفضاش نفسها غلط).
+  static Future<QuotaState?> tryState() async {
+    try {
+      final dynamic res = await _ch.invokeMethod<dynamic>('state');
+      if (res is Map) return QuotaState.fromMap(res);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<QuotaState> state() async {
     try {
       final dynamic res = await _ch.invokeMethod<dynamic>('state');

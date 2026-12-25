@@ -1,7 +1,7 @@
 name: baqty
 description: "باقتي - عدّاد باقة النت على تليفونك"
 publish_to: 'none'
-version: 1.0.3+4
+version: 1.0.4+5
 
 environment:
   sdk: ^3.14.0

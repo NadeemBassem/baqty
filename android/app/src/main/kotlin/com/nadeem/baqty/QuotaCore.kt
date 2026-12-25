@@ -66,6 +66,8 @@ object QuotaCore {
     @Volatile var probeRealm: String = ""
     @Volatile var probeSize: Int = 0
     @Volatile var probePort: Int = 0
+    @Volatile private var probeBusy: Boolean = false
+    @Volatile private var lastProbeStart: Long = 0L
     @Volatile var transportSsid: String = ""
     const val KEY_LAST_AT = "last_at"
     const val KEY_DAILY = "daily"
@@ -414,6 +416,20 @@ object QuotaCore {
 
     /** بيجرّب البورتات المعتادة (80 و8080) على المسار الجذري. */
     fun probeRouter(ip: String, timeoutMs: Int): Boolean {
+        // فحص واحد بس في نفس الوقت، وبحد أدنى ١٠ ثواني بين كل فحص والتاني.
+        val nowMs = System.currentTimeMillis()
+        if (probeBusy) return probeOk
+        if (lastProbeStart > 0L && (nowMs - lastProbeStart) < 10_000L) return probeOk
+        probeBusy = true
+        lastProbeStart = nowMs
+        try {
+            return probeRouterInner(ip, timeoutMs)
+        } finally {
+            probeBusy = false
+        }
+    }
+
+    private fun probeRouterInner(ip: String, timeoutMs: Int): Boolean {
         probeGateway = ip
         probeAt = System.currentTimeMillis()
         probeHash = ""

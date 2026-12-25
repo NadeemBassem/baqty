@@ -17,6 +17,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   QuotaState _s = QuotaState.empty;
   bool _loaded = false;
+  bool _refreshing = false;
+  String _lastSig = '';
   int _period = 0;
   Timer? _timer;
 
@@ -40,13 +42,41 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) _refresh();
   }
 
+  /// بصمة نصية للحالة: بنعمل rebuild بس لما حاجة بتتغير فعلًا،
+  /// عشان الشاشة متبقاش بتترسم كل ٥ ثواني من غير سبب.
+  String _sig(QuotaState s) {
+    final String nets =
+        s.networks.map((HomeNetwork n) => '${n.ssid}|${n.bssid}').join(',');
+    final String lastDay = s.daily.isEmpty
+        ? ''
+        : '${s.daily.last.date}:${s.daily.last.bytes}';
+    return <Object>[
+      s.usedBytes, s.quotaBytes, s.todayBytes, s.weekBytes, s.counting,
+      s.usageAccess, s.locationGranted, s.nearbyGranted, s.sdkInt,
+      s.requiredPermission, s.ssid, s.bssid, s.wifiConnected, s.nameKnown,
+      s.isHome, s.homeViaRouter, s.routerRegistered, s.routerTitle, s.gateway,
+      s.probeOk, s.probeCode, s.probeTitle, s.probeServer, s.probeModel,
+      s.probeRealm, s.probeSize, s.probePort, s.routerModel, s.ssidTransport,
+      s.ssidWifiManager, s.ssidCallback, nets, s.daily.length, lastDay,
+    ].join('~');
+  }
+
   Future<void> _refresh() async {
-    final QuotaState s = await Baqty.state();
-    if (!mounted) return;
-    setState(() {
-      _s = s;
-      _loaded = true;
-    });
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      final QuotaState? s = await Baqty.tryState();
+      if (!mounted || s == null) return;
+      final String sig = _sig(s);
+      if (_loaded && sig == _lastSig) return;
+      setState(() {
+        _s = s;
+        _loaded = true;
+        _lastSig = sig;
+      });
+    } finally {
+      _refreshing = false;
+    }
   }
 
   void _say(String msg) {
@@ -714,8 +744,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _load() async {
-    final QuotaState s = await Baqty.state();
-    if (mounted) setState(() => _s = s);
+    final QuotaState? s = await Baqty.tryState();
+    if (mounted && s != null) setState(() => _s = s);
   }
 
   @override
