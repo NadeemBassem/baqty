@@ -12,11 +12,14 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
 
 class QuotaService : Service() {
-    private val handler = Handler(Looper.getMainLooper())
+    // العدّ بيقرا عدادات النظام اللي ممكن تاخد ثواني، فبيشتغل على خيط لوحده
+    // مش على خيط الواجهة.
+    private val thread = HandlerThread("baqty-count")
+    private lateinit var worker: Handler
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var lastHome = false
 
@@ -26,26 +29,29 @@ class QuotaService : Service() {
                 step()
             } catch (e: Exception) {
             }
-            handler.postDelayed(this, INTERVAL_MS)
+            worker.postDelayed(this, INTERVAL_MS)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        thread.start()
+        worker = Handler(thread.looper)
         createChannels()
         startForeground(NOTIF_ONGOING, buildOngoing(false))
         registerNetwork()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        handler.removeCallbacks(ticker)
-        handler.post(ticker)
+        worker.removeCallbacks(ticker)
+        worker.post(ticker)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(ticker)
+        worker.removeCallbacks(ticker)
         unregisterNetwork()
+        thread.quitSafely()
         super.onDestroy()
     }
 
@@ -163,8 +169,8 @@ class QuotaService : Service() {
     }
 
     private fun poke() {
-        handler.removeCallbacks(ticker)
-        handler.post(ticker)
+        worker.removeCallbacks(ticker)
+        worker.post(ticker)
     }
 
     private fun gb(bytes: Long): String {

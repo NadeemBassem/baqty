@@ -159,8 +159,10 @@ object QuotaCore {
                 ?: return -1L
             val end = System.currentTimeMillis()
             if (end <= start) return 0L
-            val total = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, start, end)
-            if (total < 0L) 0L else total
+            // querySummaryForDevice بترجع Bucket فيه rx/tx، مش رقم.
+            val bucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, start, end)
+                ?: return -1L
+            bucket.rxBytes + bucket.txBytes
         } catch (e: Exception) {
             -1L
         }
