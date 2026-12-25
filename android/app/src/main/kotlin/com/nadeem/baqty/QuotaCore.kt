@@ -467,6 +467,8 @@ object QuotaCore {
         return false
     }
 
+    // اتصال محلي بصفحة الراوتر بس. الشهادة مش متحققة واسم المضيف مش متحقق،
+    // يعني مفيش أي ضمان أمان في الاتصال ده — ومفيش أي بيانات بتطلع بره الشبكة المحلية.
     private fun insecureTrust(): javax.net.ssl.SSLSocketFactory {
         val tm = object : javax.net.ssl.X509TrustManager {
             override fun checkClientTrusted(
@@ -504,6 +506,7 @@ object QuotaCore {
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = false
             conn.requestMethod = "GET"
+            // User-Agent عام لمتصفح كروم موبايل، مفيهوش أي معرف شخصي ولا اسم جهاز.
             conn.setRequestProperty(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -532,6 +535,7 @@ object QuotaCore {
                         conn2.readTimeout = timeoutMs
                         conn2.instanceFollowRedirects = false
                         conn2.requestMethod = "GET"
+                        // User-Agent عام لمتصفح كروم موبايل، مفيهوش أي معرف شخصي ولا اسم جهاز.
                         conn2.setRequestProperty(
                             "User-Agent",
                             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -613,7 +617,7 @@ object QuotaCore {
         return h.isNotEmpty()
     }
 
-    /** مطابقة من الكاش بس (آمنة على خيط الواجهة، من غير أي شبكة). */
+    /** مطابقة من الكاش بس (من غير أي شبكة، فمش بتوقف خيط الواجهة). */
     fun routerCachedMatch(c: Context): Boolean {
         val saved = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
         if (saved.isEmpty()) return false
