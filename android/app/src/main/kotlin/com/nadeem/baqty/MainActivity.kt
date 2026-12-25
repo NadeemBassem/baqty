@@ -64,6 +64,10 @@ class MainActivity : FlutterActivity() {
                         openWifi()
                         result.success(true)
                     }
+                    "openBattery" -> {
+                        openBattery()
+                        result.success(true)
+                    }
                     "openAppSettings" -> {
                         openAppSettings()
                         result.success(true)
@@ -99,6 +103,16 @@ class MainActivity : FlutterActivity() {
                 startActivity(i)
             } catch (e2: Exception) {
             }
+        }
+    }
+
+    private fun openBattery() {
+        try {
+            val i = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+            openAppSettings()
         }
     }
 

@@ -558,6 +558,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const Divider(height: 1, color: kSurface2),
                 ListTile(
+                  title: const Text('تحسين البطارية'),
+                  subtitle: const Text('خليه مش خاضع للتحسين عشان يفضل يعدّ والتليفون مقفول',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    await Baqty.openBatterySettings();
+                  },
+                ),
+                const Divider(height: 1, color: kSurface2),
+                ListTile(
                   title: const Text('إعدادات التطبيق في النظام'),
                   subtitle: const Text('إشعارات، بطارية، صلاحيات',
                       style: TextStyle(color: kMuted, fontSize: 12)),

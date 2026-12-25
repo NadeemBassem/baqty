@@ -27,6 +27,10 @@ object QuotaCore {
     const val KEY_NETS = "networks"
     const val KEY_NOTIFIED = "notified_month"
     const val KEY_ONBOARDED = "onboarded"
+    const val KEY_LAST_AT = "last_at"
+
+    /** لو الخدمة اتأخرت أكتر من كده (النظام وقّفها) بنبدأ عدّ جديد بدل ما نحسب فترة مش متأكدين منها. */
+    private const val MAX_GAP_MS = 10 * 60 * 1000L
 
     fun prefs(c: Context): SharedPreferences =
         c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -185,25 +189,47 @@ object QuotaCore {
         return false
     }
 
-    /** نبضة العدّ. بترجع true لو التليفون دلوقتي على شبكة البيت. */
+    /**
+     * نبضة العدّ. بترجع true لو التليفون دلوقتي على شبكة البيت.
+     *
+     * الفكرة: بنقرا عدّاد الواي فاي التراكمي للجهاز من أول الشهر، وبنحسب الفرق بين
+     * القراية دي والقراية اللي قبلها — بس لو التليفون كان على شبكة البيت في القرايتين.
+     * أول ما يفصل (أو يروح شبكة تانية أو داتا) بنرمي نقطة البداية، فأي بايتات على
+     * شبكة تانية أو على الموبايل داتا مبتتحسبش أبدا. ولما يرجع لشبكة البيت بنبدأ
+     * نقطة جديدة من غير ما نضيف حاجة، فمفيش عدّ مزدوج ولا فترة مش محسوبة.
+     */
     fun tick(c: Context): Boolean {
         ensureMonth(c)
         val p = prefs(c)
+        val now = System.currentTimeMillis()
         val w = wifiInfo(c)
         val home = isHome(c, w.ssid, w.bssid)
+
         if (!p.getBoolean(KEY_COUNTING, true)) {
-            p.edit().putLong(KEY_LAST, -1L).apply()
+            p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
             return home
         }
+
         val cum = wifiBytesSince(c, monthStart())
-        if (cum < 0L) return home
+        if (cum < 0L) {
+            p.edit().putLong(KEY_LAST_AT, now).apply()
+            return home
+        }
+
         if (home) {
             val last = p.getLong(KEY_LAST, -1L)
+            val lastAt = p.getLong(KEY_LAST_AT, 0L)
+            val fresh = lastAt > 0L && (now - lastAt) <= MAX_GAP_MS
             var used = p.getLong(KEY_USED, 0L)
-            if (last in 0..cum) used += (cum - last)
-            p.edit().putLong(KEY_USED, used).putLong(KEY_LAST, cum).apply()
+            if (fresh && last in 0..cum) used += (cum - last)
+            p.edit()
+                .putLong(KEY_USED, used)
+                .putLong(KEY_LAST, cum)
+                .putLong(KEY_LAST_AT, now)
+                .apply()
         } else {
-            p.edit().putLong(KEY_LAST, -1L).apply()
+            // مش على شبكة البيت: بنصفّر نقطة البداية، فمفيش أي بايت من بره هيتحسب.
+            p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
         }
         return home
     }
@@ -222,6 +248,7 @@ object QuotaCore {
         p.edit()
             .putLong(KEY_USED, 0L)
             .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_AT, 0L)
             .putString(KEY_MONTH, monthKey())
             .putString(KEY_NOTIFIED, "")
             .apply()

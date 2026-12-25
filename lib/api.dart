@@ -121,6 +121,7 @@ class Baqty {
   static Future<void> openWifiSettings() => _call('openWifi', <String, dynamic>{});
   static Future<void> setOnboarded() => _call('setOnboarded', <String, dynamic>{});
   static Future<void> openAppSettings() => _call('openAppSettings', <String, dynamic>{});
+  static Future<void> openBatterySettings() => _call('openBattery', <String, dynamic>{});
 
   /// بيطلب إذن الموقع (لازم عشان نعرف اسم الشبكة) وإذن الإشعارات.
   static Future<bool> requestPermissions() async {
