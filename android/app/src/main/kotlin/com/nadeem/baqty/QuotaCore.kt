@@ -372,6 +372,25 @@ object QuotaCore {
         }
     }
 
+    /** مسار الريدايركت من غير أي كويري/توكن، ولو مش مسار بسيط بنرجّع فاضي. */
+    private fun cleanLocation(loc: String): String {
+        var p = loc.trim()
+        val schemeIdx = p.indexOf("://")
+        if (schemeIdx >= 0) {
+            val slash = p.indexOf('/', schemeIdx + 3)
+            p = if (slash >= 0) p.substring(slash) else "/"
+        }
+        val q = p.indexOf('?')
+        if (q >= 0) p = p.substring(0, q)
+        val hash = p.indexOf('#')
+        if (hash >= 0) p = p.substring(0, hash)
+        if (p.isEmpty()) return "/"
+        if (!p.startsWith("/")) p = "/" + p
+        if (p.length > 80) return ""
+        if (!Regex("^/[A-Za-z0-9_\\-./]*$").matches(p)) return ""
+        return p
+    }
+
     private fun realmOf(header: String): String {
         val m = Regex("realm=\"([^\"]*)\"").find(header)
         return if (m != null) m.groupValues[1].trim() else header.trim()
@@ -426,7 +445,34 @@ object QuotaCore {
             val code = conn.responseCode
             val server = conn.getHeaderField("Server") ?: ""
             val auth = conn.getHeaderField("WWW-Authenticate") ?: ""
-            val body = readBody(conn, 16000)
+            var body = readBody(conn, 16000)
+            var finalCode = code
+            // لو الراوتر بيرد بريدايركت، بنمشي خطوة واحدة عشان نوصل لصفحة اللوجين
+            // وناخد بصمة من محتواها (أقوى بكتير من كود الريدايركت لوحده).
+            val loc = conn.getHeaderField("Location") ?: ""
+            if (code in 300..399 && loc.isNotEmpty()) {
+                val path = cleanLocation(loc)
+                if (path.isNotEmpty()) {
+                    var conn2: HttpURLConnection? = null
+                    try {
+                        conn2 = URL("http://" + ip + ":" + port + path).openConnection() as HttpURLConnection
+                        conn2.connectTimeout = timeoutMs
+                        conn2.readTimeout = timeoutMs
+                        conn2.instanceFollowRedirects = false
+                        conn2.requestMethod = "GET"
+                        conn2.setRequestProperty("User-Agent", "Baqty/1.0")
+                        finalCode = conn2.responseCode
+                        val b2 = readBody(conn2, 16000)
+                        if (b2.isNotEmpty()) body = b2
+                    } catch (e: Exception) {
+                    } finally {
+                        try {
+                            conn2?.disconnect()
+                        } catch (e: Exception) {
+                        }
+                    }
+                }
+            }
             val titleRaw = Regex(
                 "<title[^>]*>(.*?)</title>",
                 setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -442,7 +488,7 @@ object QuotaCore {
             probeRealm = realm
             probeSize = body.length
             probeHash = sha1(
-                code.toString() + "|" + server + "|" + title + "|" + realm + "|" + model
+                code.toString() + "|" + finalCode + "|" + server + "|" + title + "|" + realm + "|" + model
             )
             probeOk = probeHash.isNotEmpty()
             return probeOk
