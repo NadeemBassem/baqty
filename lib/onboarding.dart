@@ -48,6 +48,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
+  Future<void> _registerRouter() async {
+    final bool ok = await Baqty.registerRouter();
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(ok ? 'سجّلنا راوتر البيت' : 'مش قادرين نوصل لصفحة الراوتر')),
+    );
+  }
+
   Future<void> _askPermissions() async {
     await Baqty.requestPermissions();
     await _load();
@@ -266,6 +275,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       onPressed: _askPermissions,
                       child: const Text('اسمح بالإذن'),
                     ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: kSurface2, foregroundColor: kLime),
+                    onPressed: _registerRouter,
+                    child: Text(_s.routerRegistered
+                        ? 'الراوتر متسجل'
+                        : 'أو سجّل الراوتر ده (من غير إذن)'),
+                  ),
                   if (_s.requiredPermission == 'location' && !_s.locationEnabled) ...<Widget>[
                     const SizedBox(height: 8),
                     OutlinedButton(

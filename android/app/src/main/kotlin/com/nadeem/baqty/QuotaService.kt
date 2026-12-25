@@ -11,7 +11,9 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.Handler
+import android.os.Build
 import android.os.HandlerThread
 import android.os.IBinder
 
@@ -146,16 +148,62 @@ class QuotaService : Service() {
                 .build()
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    QuotaCore.probeAt = 0L
                     poke()
                 }
 
                 override fun onLost(network: Network) {
+                    QuotaCore.probeAt = 0L
                     poke()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities
+                ) {
+                    try {
+                        val ti = networkCapabilities.transportInfo
+                        if (ti is android.net.wifi.WifiInfo) {
+                            QuotaCore.cbSsid = (ti.ssid ?: "").trim('"')
+                            QuotaCore.cbBssid = ti.bssid ?: ""
+                            QuotaCore.cbAt = System.currentTimeMillis()
+                        }
+                    } catch (e: Exception) {
+                    }
                 }
             }
             callback = cb
-            cm.registerNetworkCallback(req, cb)
+            if (Build.VERSION.SDK_INT >= 31) {
+                // الفلاج ده بيخلي الـ capabilities تحتوي على معلومات الموقع الحساسة (SSID/BSSID)
+                cm.registerNetworkCallback(
+                    req,
+                    cb,
+                    ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+                )
+            } else {
+                cm.registerNetworkCallback(req, cb)
+            }
         } catch (e: Exception) {
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val req = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        QuotaCore.probeAt = 0L
+                        poke()
+                    }
+
+                    override fun onLost(network: Network) {
+                        QuotaCore.probeAt = 0L
+                        poke()
+                    }
+                }
+                callback = cb
+                cm.registerNetworkCallback(req, cb)
+            } catch (e2: Exception) {
+            }
         }
     }
 

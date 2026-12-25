@@ -64,6 +64,23 @@ class MainActivity : FlutterActivity() {
                         openWifi()
                         result.success(true)
                     }
+                    "registerRouter" -> {
+                        Thread {
+                            val ok = QuotaCore.registerRouter(this)
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
+                    "clearRouter" -> {
+                        QuotaCore.clearRouter(this)
+                        result.success(true)
+                    }
+                    "probeNow" -> {
+                        Thread {
+                            val ip = QuotaCore.gatewayIp(this)
+                            val ok = QuotaCore.probeRouter(ip, 2500)
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
                     "openLocationSettings" -> {
                         openLocationSettings()
                         result.success(true)

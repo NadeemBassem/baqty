@@ -16,6 +16,10 @@ import android.os.Build
 import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.URL
+import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Locale
 
@@ -36,6 +40,33 @@ object QuotaCore {
     const val KEY_NETS = "networks"
     const val KEY_NOTIFIED = "notified_month"
     const val KEY_ONBOARDED = "onboarded"
+    const val KEY_ROUTER_HASH = "router_hash"
+    const val KEY_ROUTER_TITLE = "router_title"
+    const val KEY_ROUTER_IP = "router_ip"
+    const val KEY_ROUTER_PORT = "router_port"
+    const val KEY_ROUTER_MODEL = "router_model"
+
+    // آخر قراية وصلت من NetworkCallback مسجّل بـ FLAG_INCLUDE_LOCATION_INFO
+    @Volatile var cbSsid: String = ""
+    @Volatile var cbBssid: String = ""
+    @Volatile var cbAt: Long = 0L
+
+    // آخر قراية من WifiManager.getConnectionInfo مباشرة (للتشخيص)
+    @Volatile var wmSsid: String = ""
+
+    // كاش فحص الراوتر (البصمة)
+    @Volatile var probeOk: Boolean = false
+    @Volatile var probeCode: Int = 0
+    @Volatile var probeServer: String = ""
+    @Volatile var probeTitle: String = ""
+    @Volatile var probeHash: String = ""
+    @Volatile var probeGateway: String = ""
+    @Volatile var probeAt: Long = 0L
+    @Volatile var probeModel: String = ""
+    @Volatile var probeRealm: String = ""
+    @Volatile var probeSize: Int = 0
+    @Volatile var probePort: Int = 0
+    @Volatile var transportSsid: String = ""
     const val KEY_LAST_AT = "last_at"
     const val KEY_DAILY = "daily"
 
@@ -216,7 +247,8 @@ object QuotaCore {
         var ssid = ""
         var bssid = ""
 
-        // الطريقة الحديثة الأول (أندرويد 10+): NetworkCapabilities.transportInfo
+        // المسار ١ (أندرويد ١٠+): NetworkCapabilities.transportInfo
+        transportSsid = ""
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -226,6 +258,7 @@ object QuotaCore {
                 if (ti is WifiInfo) {
                     val s1 = (ti.ssid ?: "").trim('"')
                     val b1 = ti.bssid ?: ""
+                    transportSsid = s1
                     if (readable(s1, b1)) {
                         ssid = s1
                         bssid = b1
@@ -235,7 +268,8 @@ object QuotaCore {
             }
         }
 
-        // وبعدها الطريقة القديمة كخطة بديلة
+        // المسار ٢: WifiManager.getConnectionInfo مباشرة
+        wmSsid = ""
         if (!readable(ssid, bssid)) {
             try {
                 val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -246,12 +280,21 @@ object QuotaCore {
                     val s2 = (info.ssid ?: "").trim('"')
                     @Suppress("DEPRECATION")
                     val b2 = info.bssid ?: ""
+                    wmSsid = s2
                     if (readable(s2, b2)) {
                         ssid = s2
                         bssid = b2
                     }
                 }
             } catch (e: Exception) {
+            }
+        }
+
+        // المسار ٣: NetworkCallback مسجّل بـ FLAG_INCLUDE_LOCATION_INFO (بيحدّثه الـ service)
+        if (!readable(ssid, bssid) && cbAt > 0L && (System.currentTimeMillis() - cbAt) < 180_000L) {
+            if (readable(cbSsid, cbBssid)) {
+                ssid = cbSsid
+                bssid = cbBssid
             }
         }
 
@@ -264,7 +307,220 @@ object QuotaCore {
         )
     }
 
-    /** إجمالي بايتات الواي فاي للجهاز من بداية الشهر لحد دلوقتي، أو -1 لو مفيش إذن. */
+    // ---------- مسار الراوتر (من غير أي إذن) ----------
+
+    /** عنوان الراوتر (gateway) من LinkProperties، من غير أي إذن. */
+    fun gatewayIp(c: Context): String {
+        return try {
+            val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return ""
+            val net = cm.activeNetwork ?: return ""
+            val lp = cm.getLinkProperties(net) ?: return ""
+            if (Build.VERSION.SDK_INT >= 30) {
+                val dhcp = lp.dhcpServerAddress
+                if (dhcp is Inet4Address) {
+                    val h = dhcp.hostAddress
+                    if (!h.isNullOrEmpty()) return h
+                }
+            }
+            for (r in lp.routes) {
+                if (r.isDefaultRoute) {
+                    val g = r.gateway
+                    if (g is Inet4Address) {
+                        val h = g.hostAddress
+                        if (!h.isNullOrEmpty()) return h
+                    }
+                }
+            }
+            ""
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    private fun readBody(conn: HttpURLConnection, max: Int): String {
+        return try {
+            val stream = if (conn.responseCode >= 400) conn.errorStream else conn.inputStream
+            if (stream == null) return ""
+            stream.use { input ->
+                val buf = ByteArray(4096)
+                val sb = StringBuilder()
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    sb.append(String(buf, 0, n, Charsets.UTF_8))
+                    if (total >= max) break
+                }
+                sb.toString()
+            }
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    private fun sha1(text: String): String {
+        return try {
+            val md = MessageDigest.getInstance("SHA-1")
+            val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder()
+            for (b in bytes) sb.append(String.format(Locale.US, "%02x", b))
+            sb.toString()
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    private fun realmOf(header: String): String {
+        val m = Regex("realm=\"([^\"]*)\"").find(header)
+        return if (m != null) m.groupValues[1].trim() else header.trim()
+    }
+
+    /** اسم الموديل لو ظاهر في صفحة الراوتر (حاجة ثابتة، بتفرّق الراوترات عن بعض). */
+    private fun modelOf(body: String): String {
+        val patterns = listOf(
+            Regex("(DN\\d{4}[A-Z0-9\\-]*)", RegexOption.IGNORE_CASE),
+            Regex("(HG\\d{4}[A-Z0-9\\-]*)", RegexOption.IGNORE_CASE),
+            Regex("(EG\\d{4}[A-Z0-9\\-]*)", RegexOption.IGNORE_CASE),
+            Regex("(EchoLife\\s*[A-Z0-9\\-]*)", RegexOption.IGNORE_CASE),
+            Regex("(Huawei|ZTE|TP-?Link|D-?Link|Netgear|Tenda|MERCURY)", RegexOption.IGNORE_CASE)
+        )
+        for (p in patterns) {
+            val m = p.find(body)
+            if (m != null) return m.groupValues[1].trim().uppercase()
+        }
+        return ""
+    }
+
+    /** بيجرّب البورتات المعتادة (80 و8080) على المسار الجذري. */
+    fun probeRouter(ip: String, timeoutMs: Int): Boolean {
+        probeGateway = ip
+        probeAt = System.currentTimeMillis()
+        probeHash = ""
+        probeOk = false
+        probeCode = 0
+        probeServer = ""
+        probeTitle = ""
+        probeModel = ""
+        probeRealm = ""
+        probeSize = 0
+        probePort = 0
+        if (ip.isEmpty()) return false
+        for (port in intArrayOf(80, 8080)) {
+            if (probeOne(ip, port, timeoutMs)) return true
+        }
+        return false
+    }
+
+    private fun probeOne(ip: String, port: Int, timeoutMs: Int): Boolean {
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("http://" + ip + ":" + port + "/")
+            conn = url.openConnection() as HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("User-Agent", "Baqty/1.0")
+            val code = conn.responseCode
+            val server = conn.getHeaderField("Server") ?: ""
+            val auth = conn.getHeaderField("WWW-Authenticate") ?: ""
+            val body = readBody(conn, 16000)
+            val titleRaw = Regex(
+                "<title[^>]*>(.*?)</title>",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            ).find(body)?.groupValues?.get(1) ?: ""
+            val title = titleRaw.replace(Regex("\\s+"), " ").trim()
+            val model = modelOf(body)
+            val realm = realmOf(auth)
+            probePort = port
+            probeCode = code
+            probeServer = server
+            probeTitle = title
+            probeModel = model
+            probeRealm = realm
+            probeSize = body.length
+            probeHash = sha1(
+                code.toString() + "|" + server + "|" + title + "|" + realm + "|" + model
+            )
+            probeOk = probeHash.isNotEmpty()
+            return probeOk
+        } catch (e: Exception) {
+            probeCode = -1
+            return false
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    /** بيسجّل راوتر البيت الحالي كبصمة. لازم المستخدم يكون في البيت. */
+    fun registerRouter(c: Context): Boolean {
+        val ip = gatewayIp(c)
+        if (ip.isEmpty()) return false
+        if (!probeRouter(ip, 2500)) return false
+        prefs(c).edit()
+            .putString(KEY_ROUTER_HASH, probeHash)
+            .putString(KEY_ROUTER_TITLE, probeTitle)
+            .putString(KEY_ROUTER_IP, ip)
+            .putString(KEY_ROUTER_MODEL, probeModel)
+            .putInt(KEY_ROUTER_PORT, probePort)
+            .apply()
+        return true
+    }
+
+    fun clearRouter(c: Context) {
+        prefs(c).edit()
+            .remove(KEY_ROUTER_HASH)
+            .remove(KEY_ROUTER_TITLE)
+            .remove(KEY_ROUTER_IP)
+            .remove(KEY_ROUTER_MODEL)
+            .remove(KEY_ROUTER_PORT)
+            .apply()
+    }
+
+    fun routerRegistered(c: Context): Boolean {
+        val h = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
+        return h.isNotEmpty()
+    }
+
+    /** مطابقة من الكاش بس (آمنة على خيط الواجهة، من غير أي شبكة). */
+    fun routerCachedMatch(c: Context): Boolean {
+        val saved = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
+        if (saved.isEmpty()) return false
+        if (!probeOk || probeHash != saved) return false
+        return (System.currentTimeMillis() - probeAt) < 180_000L
+    }
+
+    /** مطابقة حقيقية بفحص الراوتر (بتعمل شبكة، تُنادى من خيط الخلفية بس). */
+    fun routerIsHome(c: Context, force: Boolean): Boolean {
+        val saved = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
+        if (saved.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        if (!force && probeAt > 0L && (now - probeAt) < 120_000L) {
+            return probeOk && probeHash == saved
+        }
+        val ip = gatewayIp(c)
+        if (ip.isEmpty()) {
+            probeOk = false
+            probeAt = now
+            return false
+        }
+        probeRouter(ip, 2000)
+        return probeOk && probeHash == saved
+    }
+
+    /** هل التليفون دلوقتي على شبكة البيت؟ اسم الشبكة الأول، وبعده بصمة الراوتر. */
+    fun isHomeNow(c: Context, w: WifiState, allowProbe: Boolean): Boolean {
+        if (!w.connected) return false
+        if (w.nameKnown && isHome(c, w.ssid, w.bssid)) return true
+        if (!routerRegistered(c)) return false
+        return if (allowProbe) routerIsHome(c, false) else routerCachedMatch(c)
+    }
+
     fun wifiBytesSince(c: Context, start: Long): Long {
         if (!hasUsageAccess(c)) return -1L
         return try {
@@ -357,7 +613,7 @@ object QuotaCore {
         val p = prefs(c)
         val now = System.currentTimeMillis()
         val w = wifiInfo(c)
-        val home = isHome(c, w.ssid, w.bssid)
+        val home = isHomeNow(c, w, true)
 
         if (!p.getBoolean(KEY_COUNTING, true)) {
             p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
@@ -439,6 +695,7 @@ object QuotaCore {
             val o = arr.optJSONObject(i) ?: continue
             nets.add(mapOf("ssid" to o.optString("ssid", ""), "bssid" to o.optString("bssid", "")))
         }
+        val homeNow = isHomeNow(c, w, false)
         val nowMs = System.currentTimeMillis()
         val daily = dailyJson(c)
         val dailyList = ArrayList<Map<String, Any?>>()
@@ -475,7 +732,23 @@ object QuotaCore {
             "sdkInt" to Build.VERSION.SDK_INT,
             "requiredPermission" to requiredWifiPermission(c),
             "nearbyGranted" to hasNearbyWifi(c),
-            "isHome" to isHome(c, w.ssid, w.bssid),
+            "isHome" to homeNow,
+            "homeViaRouter" to (!w.nameKnown && homeNow),
+            "routerRegistered" to routerRegistered(c),
+            "routerTitle" to (p.getString(KEY_ROUTER_TITLE, "") ?: ""),
+            "gateway" to gatewayIp(c),
+            "probeOk" to probeOk,
+            "probeCode" to probeCode,
+            "probeTitle" to probeTitle,
+            "probeServer" to probeServer,
+            "probeModel" to probeModel,
+            "probeRealm" to probeRealm,
+            "probeSize" to probeSize,
+            "probePort" to probePort,
+            "routerModel" to (p.getString(KEY_ROUTER_MODEL, "") ?: ""),
+            "ssidTransport" to transportSsid,
+            "ssidWifiManager" to wmSsid,
+            "ssidCallback" to cbSsid,
             "networks" to nets,
             "now" to nowMs
         )

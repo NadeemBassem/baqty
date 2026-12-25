@@ -82,6 +82,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _say('ضفنا ${net.ssid}');
   }
 
+  Future<void> _registerRouter() async {
+    final bool ok = await Baqty.registerRouter();
+    await _refresh();
+    _say(ok ? 'سجّلنا راوتر البيت' : 'مش قادرين نوصل لصفحة الراوتر دلوقتي');
+  }
+
   int _periodBytes() {
     if (_period == 0) return _s.todayBytes;
     if (_period == 1) return _s.weekBytes;
@@ -197,24 +203,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final bool needLocation = _s.requiredPermission == 'location';
     final bool needServices = needLocation && !_s.locationEnabled;
 
-    String title;
-    String body;
+    String permHint;
     if (needNearby) {
-      title = 'محتاجين إذن «الأجهزة القريبة»';
-      body = 'الإذن ده هو اللي بيسمح لنا نقرا اسم شبكة الواي فاي اللي إنت عليها. '
-          'إحنا مش بنقرا موقعك، ومش بنطلب منك تشغّل الـ GPS، ومش بنستخدم مكانك في أي حاجة.';
+      permHint = 'لو عايز اسم الشبكة يظهر كمان، اسمح بإذن «الأجهزة القريبة». '
+          'مش بنقرا موقعك ولا بنطلب تشغّل الـ GPS. التطبيق شغال من غير الإذن ده.';
     } else if (needLocation) {
-      title = 'محتاجين إذن الموقع (أندرويد ١٢ وأقدم)';
-      body = 'إصدار أندرويد على التليفون أقدم من ١٣، ومفيش فيه إذن تاني يسمح بقراية اسم الشبكة. '
-          'إحنا مش بنقرا موقعك، الإذن ده بس عشان نعرف اسم الشبكة.';
+      permHint = 'إصدار أندرويد على التليفون أقدم من ١٣، فإذن الموقع هو الطريقة الوحيدة '
+          'لقراية اسم الشبكة. إحنا مش بنقرا موقعك. التطبيق شغال من غير الإذن ده.';
     } else if (needServices) {
-      title = 'خدمات الموقع مقفولة في التليفون';
-      body = 'على أندرويد ١٢ وأقدم، أندرويد بيرفض يدّي اسم الشبكة وخدمات الموقع مقفولة. '
-          'افتحها وهنقرا الاسم على طول.';
+      permHint = 'خدمات الموقع مقفولة، وعلى أندرويد ١٢ وأقدم ده بيمنع قراية اسم الشبكة.';
     } else {
-      title = 'متصل بالواي فاي بس مش قادرين نقرا اسم الشبكة';
-      body = 'الأذونات ممنوحة، بس التليفون لسه مش بيدّينا الاسم. جرّب تقفل الواي فاي وتفتحه تاني، '
-          'أو استخدم «ضيف شبكة بإيدك» تحت بالاسم والـ MAC.';
+      permHint = 'الأذونات ممنوحة بس التليفون مش بيدّي الاسم. مفيش مشكلة، العدّ شغال ببصمة الراوتر.';
     }
 
     return Padding(
@@ -224,29 +223,81 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(title,
-                style: const TextStyle(
+            const Text('البيت بيتعرف من الراوتر (من غير أي إذن)',
+                style: TextStyle(
                     color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            Text(body,
-                style: const TextStyle(color: kMuted, fontSize: 13, height: 1.6)),
+            const Text(
+              'التطبيق بيبعت طلب لصفحة الراوتر المحلية ويسجّل بصمتها مرة واحدة وإنت في البيت. '
+              'بعد كده كل ما تكون على واي فاي بيشوف البصمة دي، ولو مطابقة يبقى ده البيت والعدّ شغال. '
+              'مفيش أي بيانات بتطلع بره التليفون، ومفيش قراية موقع ولا إذن.',
+              style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+            ),
             const SizedBox(height: 8),
             Text(_diagLine(),
                 style: const TextStyle(color: kMuted, fontSize: 11, height: 1.5)),
             const SizedBox(height: 12),
-            if (needNearby || needLocation) ...<Widget>[
+            if (!_s.routerRegistered)
               FilledButton(
                 style: FilledButton.styleFrom(
                     backgroundColor: kLime, foregroundColor: Colors.black),
+                onPressed: _registerRouter,
+                child: const Text('سجّل الراوتر ده (إنت في البيت دلوقتي)',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              )
+            else
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: kMuted,
+                          side: const BorderSide(color: kSurface2)),
+                      onPressed: () async {
+                        await Baqty.clearRouter();
+                        await _refresh();
+                      },
+                      child: const Text('امسح التسجيل'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: kLime,
+                          side: const BorderSide(color: kLime)),
+                      onPressed: () async {
+                        await Baqty.probeNow();
+                        await _refresh();
+                      },
+                      child: const Text('جرّب دلوقتي'),
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 14),
+            const Divider(height: 1, color: kSurface2),
+            const SizedBox(height: 10),
+            const Text('اختياري: تظهر اسم الشبكة كمان',
+                style: TextStyle(
+                    color: kText, fontSize: 13, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(permHint,
+                style: const TextStyle(color: kMuted, fontSize: 12, height: 1.6)),
+            if (needNearby || needLocation) ...<Widget>[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: kLime, side: const BorderSide(color: kLime)),
                 onPressed: () async {
                   await Baqty.requestPermissions();
                   await _refresh();
                 },
                 child: const Text('اسمح بالإذن'),
               ),
-              const SizedBox(height: 8),
             ],
-            if (needServices)
+            if (needServices) ...<Widget>[
+              const SizedBox(height: 8),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     foregroundColor: kLime, side: const BorderSide(color: kLime)),
@@ -255,6 +306,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 },
                 child: const Text('افتح خدمات الموقع'),
               ),
+            ],
           ],
         ),
       ),
@@ -477,21 +529,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   String _wifiLine() {
     if (!_s.wifiConnected) return 'مش متصل بأي واي فاي';
-    if (!_s.nameKnown) {
-      if (_s.requiredPermission == 'nearby') {
-        return 'متصل بالواي فاي — محتاجين إذن «الأجهزة القريبة» عشان نقرا اسم الشبكة';
-      }
-      if (_s.requiredPermission == 'location') {
-        if (!_s.locationEnabled) {
-          return 'متصل بالواي فاي — خدمات الموقع مقفولة (أندرويد ١٢ وأقدم)';
-        }
-        return 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
-      }
-      return 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
+    if (_s.isHome) {
+      if (_s.nameKnown) return 'على شبكة البيت: ${_s.ssid}';
+      return 'على شبكة البيت (متأكدين من الراوتر)';
     }
-    return _s.isHome
-        ? 'على شبكة البيت: ${_s.ssid}'
-        : 'متصل بـ ${_s.ssid} (مش شبكة البيت)';
+    if (_s.nameKnown) return 'متصل بـ ${_s.ssid} (مش شبكة البيت)';
+    if (_s.routerRegistered) {
+      if (_s.probeOk) return 'متصل بالواي فاي — الراوتر ده مش راوتر البيت';
+      return 'متصل بالواي فاي — مش قادرين نوصل لصفحة الراوتر';
+    }
+    if (_s.requiredPermission == 'nearby') {
+      return 'متصل بالواي فاي — محتاجين إذن «الأجهزة القريبة» عشان نقرا اسم الشبكة';
+    }
+    if (_s.requiredPermission == 'location') {
+      if (!_s.locationEnabled) {
+        return 'متصل بالواي فاي — خدمات الموقع مقفولة (أندرويد ١٢ وأقدم)';
+      }
+      return 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
+    }
+    return 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
   }
 
   String _countLine() {
@@ -499,7 +555,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_s.isHome && !_s.usageAccess) {
       return 'محتاجين إذن «الوصول للاستخدام» عشان نعدّ';
     }
-    if (_s.isHome) return 'بيعدّ دلوقتي';
+    if (_s.isHome) {
+      return _s.homeViaRouter ? 'بيعدّ دلوقتي (من الراوتر)' : 'بيعدّ دلوقتي';
+    }
     if (_s.wifiConnected && !_s.nameKnown) {
       return 'العدّ واقف لحد ما نعرف اسم الشبكة';
     }
@@ -779,7 +837,79 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 12),
+          _diagCard(),
+          const SizedBox(height: 12),
           const LimitsCard(),
+        ],
+      ),
+    );
+  }
+
+  Widget _diagCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+          color: kSurface, borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text('تشخيص الشبكة',
+              style: TextStyle(
+                  color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text('لو اسم الشبكة مش بيظهر، السطور دي بتورّي السبب بالظبط.',
+              style: TextStyle(color: kMuted, fontSize: 12)),
+          const SizedBox(height: 10),
+          _diagRow('متصل بواي فاي', _s.wifiConnected ? 'أيوه' : 'لأ'),
+          _diagRow('اسم الشبكة مقروء', _s.nameKnown ? 'أيوه' : 'لأ'),
+          _diagRow('أندرويد', '${_s.sdkInt}'),
+          _diagRow('إذن الأجهزة القريبة', _s.nearbyGranted ? 'ممنوح' : 'مش ممنوح'),
+          _diagRow('المسار ١', _s.ssidTransport.isEmpty ? '—' : _s.ssidTransport),
+          _diagRow('المسار ٢', _s.ssidWifiManager.isEmpty ? '—' : _s.ssidWifiManager),
+          _diagRow('المسار ٣', _s.ssidCallback.isEmpty ? '—' : _s.ssidCallback),
+          _diagRow('عنوان الراوتر', _s.gateway.isEmpty ? '—' : _s.gateway),
+          _diagRow('رد الصفحة', _s.probeCode == 0 ? '—' : '${_s.probeCode}'),
+          _diagRow('اسم الصفحة', _s.probeTitle.isEmpty ? '—' : _s.probeTitle),
+          _diagRow('السيرفر', _s.probeServer.isEmpty ? '—' : _s.probeServer),
+          _diagRow('البورت', _s.probePort == 0 ? '—' : '${_s.probePort}'),
+          _diagRow('الموديل', _s.probeModel.isEmpty ? '—' : _s.probeModel),
+          _diagRow('الـ realm', _s.probeRealm.isEmpty ? '—' : _s.probeRealm),
+          _diagRow('حجم الرد', _s.probeSize == 0 ? '—' : '${_s.probeSize}'),
+          _diagRow('موديل الراوتر المتسجل',
+              _s.routerModel.isEmpty ? '—' : _s.routerModel),
+          _diagRow('الراوتر متسجل', _s.routerRegistered ? 'أيوه' : 'لأ'),
+          _diagRow('مطابقة الراوتر', _s.probeOk ? 'أيوه' : 'لأ'),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+                foregroundColor: kLime, side: const BorderSide(color: kLime)),
+            onPressed: () async {
+              await Baqty.probeNow();
+              await _load();
+            },
+            child: const Text('جرّب قراية الراوتر دلوقتي'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _diagRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: <Widget>[
+          Text(label, style: const TextStyle(color: kMuted, fontSize: 12)),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              value,
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.left,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: kText, fontSize: 12),
+            ),
+          ),
         ],
       ),
     );

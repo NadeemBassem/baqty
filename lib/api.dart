@@ -33,6 +33,22 @@ class QuotaState {
     required this.nearbyGranted,
     required this.sdkInt,
     required this.requiredPermission,
+    required this.homeViaRouter,
+    required this.routerRegistered,
+    required this.routerTitle,
+    required this.gateway,
+    required this.probeOk,
+    required this.probeCode,
+    required this.probeTitle,
+    required this.probeServer,
+    required this.probeModel,
+    required this.probeRealm,
+    required this.probeSize,
+    required this.probePort,
+    required this.routerModel,
+    required this.ssidTransport,
+    required this.ssidWifiManager,
+    required this.ssidCallback,
     required this.isHome,
     required this.networks,
     required this.daily,
@@ -55,6 +71,22 @@ class QuotaState {
   final bool nearbyGranted;
   final int sdkInt;
   final String requiredPermission;
+  final bool homeViaRouter;
+  final bool routerRegistered;
+  final String routerTitle;
+  final String gateway;
+  final bool probeOk;
+  final int probeCode;
+  final String probeTitle;
+  final String probeServer;
+  final String probeModel;
+  final String probeRealm;
+  final int probeSize;
+  final int probePort;
+  final String routerModel;
+  final String ssidTransport;
+  final String ssidWifiManager;
+  final String ssidCallback;
   final bool isHome;
   final List<HomeNetwork> networks;
   final List<DayUsage> daily;
@@ -93,6 +125,22 @@ class QuotaState {
     nearbyGranted: false,
     sdkInt: 0,
     requiredPermission: 'none',
+    homeViaRouter: false,
+    routerRegistered: false,
+    routerTitle: '',
+    gateway: '',
+    probeOk: false,
+    probeCode: 0,
+    probeTitle: '',
+    probeServer: '',
+    probeModel: '',
+    probeRealm: '',
+    probeSize: 0,
+    probePort: 0,
+    routerModel: '',
+    ssidTransport: '',
+    ssidWifiManager: '',
+    ssidCallback: '',
     isHome: false,
     networks: <HomeNetwork>[],
     daily: <DayUsage>[],
@@ -142,6 +190,22 @@ class QuotaState {
       nearbyGranted: _asBool(m['nearbyGranted']),
       sdkInt: _asInt(m['sdkInt']),
       requiredPermission: _asStr(m['requiredPermission']),
+      homeViaRouter: _asBool(m['homeViaRouter']),
+      routerRegistered: _asBool(m['routerRegistered']),
+      routerTitle: _asStr(m['routerTitle']),
+      gateway: _asStr(m['gateway']),
+      probeOk: _asBool(m['probeOk']),
+      probeCode: _asInt(m['probeCode']),
+      probeTitle: _asStr(m['probeTitle']),
+      probeServer: _asStr(m['probeServer']),
+      probeModel: _asStr(m['probeModel']),
+      probeRealm: _asStr(m['probeRealm']),
+      probeSize: _asInt(m['probeSize']),
+      probePort: _asInt(m['probePort']),
+      routerModel: _asStr(m['routerModel']),
+      ssidTransport: _asStr(m['ssidTransport']),
+      ssidWifiManager: _asStr(m['ssidWifiManager']),
+      ssidCallback: _asStr(m['ssidCallback']),
       isHome: _asBool(m['isHome']),
       networks: nets,
       nowMillis: _asInt(m['now']),
@@ -175,6 +239,26 @@ class Baqty {
   static Future<void> openBatterySettings() => _call('openBattery', <String, dynamic>{});
   static Future<void> openLocationSettings() =>
       _call('openLocationSettings', <String, dynamic>{});
+
+  static Future<bool> registerRouter() async {
+    try {
+      final dynamic r = await _ch.invokeMethod<dynamic>('registerRouter');
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> clearRouter() => _call('clearRouter', <String, dynamic>{});
+
+  static Future<bool> probeNow() async {
+    try {
+      final dynamic r = await _ch.invokeMethod<dynamic>('probeNow');
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// بيطلب إذن الموقع (لازم عشان نعرف اسم الشبكة) وإذن الإشعارات.
   static Future<bool> requestPermissions() async {
