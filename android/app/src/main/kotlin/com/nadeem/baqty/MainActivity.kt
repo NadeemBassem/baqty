@@ -48,6 +48,11 @@ class MainActivity : FlutterActivity() {
                         QuotaCore.setCounting(this, call.argument<Boolean>("on") ?: true)
                         result.success(true)
                     }
+                    "setRenewDay" -> {
+                        val day = (call.argument<Number>("day") ?: 0).toInt()
+                        QuotaCore.setRenewDay(this, day)
+                        result.success(true)
+                    }
                     "resetMonth" -> {
                         QuotaCore.resetMonth(this)
                         result.success(true)

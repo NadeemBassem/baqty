@@ -16,12 +16,12 @@ Future<int?> showQuotaDialog(BuildContext context, int currentBytes) {
         builder: (BuildContext ctx, StateSetter setLocal) {
           return AlertDialog(
             backgroundColor: kSurface,
-            title: const Text('الباقة الشهرية'),
+            title: const Text('الباقة'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const Text('اكتب باقة النت بتاعتك بالجيجا في الشهر',
+                const Text('اكتب باقة النت بتاعتك بالجيجا في الشهر أو الدورة',
                     style: TextStyle(color: kMuted, fontSize: 14)),
                 const SizedBox(height: 14),
                 TextField(
@@ -59,6 +59,82 @@ Future<int?> showQuotaDialog(BuildContext context, int currentBytes) {
                   }
                   final int bytes = (gb * 1024 * 1024 * 1024).round();
                   Navigator.pop(ctx, bytes);
+                },
+                child: const Text('حفظ'),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+}
+
+/// تحديد يوم التجديد في الشهر. بترجّع ١..٣١، أو -1 لمسح التاريخ (شهر ميلادي)،
+/// أو null لو المستخدم قفل النافذة.
+Future<int?> showRenewDayDialog(BuildContext context, int currentDay) {
+  final TextEditingController controller = TextEditingController(
+    text: currentDay > 0 ? '$currentDay' : '',
+  );
+  String? error;
+  return showDialog<int>(
+    context: context,
+    builder: (BuildContext ctx) {
+      return StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setLocal) {
+          return AlertDialog(
+            backgroundColor: kSurface,
+            title: const Text('تاريخ التجديد'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text(
+                  'اكتب يوم الشهر اللي الباقة بتتجدد فيه (من ١ لـ ٣١). '
+                  'من يومها التطبيق بيحسب باقي الأيام والفاضل والهدف اليومي.',
+                  style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(color: kText, fontSize: 22),
+                  decoration: InputDecoration(
+                    suffixText: 'في الشهر',
+                    errorText: error,
+                    filled: true,
+                    fillColor: kSurface2,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'لو الشهر أقصر من اليوم ده (زي ٣١ في شهر ٣٠ يوم)، الدورة بتخلص '
+                  'آخر يوم في الشهر.',
+                  style: TextStyle(color: kMuted, fontSize: 12, height: 1.5),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, -1),
+                child: const Text('امسح التاريخ', style: TextStyle(color: kMuted)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء', style: TextStyle(color: kMuted)),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: kLime, foregroundColor: Colors.black),
+                onPressed: () {
+                  final int? day = int.tryParse(controller.text.trim());
+                  if (day == null || day < 1 || day > 31) {
+                    setLocal(() => error = 'اكتب يوم من ١ لـ ٣١');
+                    return;
+                  }
+                  Navigator.pop(ctx, day);
                 },
                 child: const Text('حفظ'),
               ),

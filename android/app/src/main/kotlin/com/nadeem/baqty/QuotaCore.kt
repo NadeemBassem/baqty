@@ -2,6 +2,7 @@ package com.nadeem.baqty
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.Context
 import android.content.Intent
@@ -35,6 +36,10 @@ object QuotaCore {
     const val KEY_QUOTA = "quota_bytes"
     const val KEY_USED = "used_bytes"
     const val KEY_MONTH = "month_key"
+    // يوم التجديد في الشهر (١..٣١)، و٠ معناها مش محدد فنحسب بالشهر الميلادي.
+    const val KEY_RENEW_DAY = "renew_day"
+    // مفتاح الدورة الحالية (تاريخ أول يوم فيها) — بيتغيّر لما نبدأ دورة جديدة.
+    const val KEY_CYCLE = "cycle_key"
     const val KEY_LAST = "last_cum"
     const val KEY_COUNTING = "counting"
     const val KEY_NETS = "networks"
@@ -98,6 +103,77 @@ object QuotaCore {
         return cal.timeInMillis
     }
 
+    /** يوم التجديد اللي اختاره (١..٣١)، أو ٠ لو مش محدد. */
+    fun renewDay(c: Context): Int {
+        val d = prefs(c).getInt(KEY_RENEW_DAY, 0)
+        return if (d in 1..31) d else 0
+    }
+
+    fun setRenewDay(c: Context, day: Int) {
+        val d = if (day in 1..31) day else 0
+        prefs(c).edit().putInt(KEY_RENEW_DAY, d).apply()
+        ensureCycle(c)
+    }
+
+    /**
+     * أول لحظة في يوم التجديد في شهر معيّن. لو الشهر أقصر من اليوم المختار
+     * (٣١ في شهر ٣٠ يوم، أو ٢٩/٣٠ في فبراير) بناخد آخر يوم في الشهر.
+     */
+    private fun renewAt(y: Int, m0: Int, day: Int): Long {
+        val cal = Calendar.getInstance()
+        cal.set(y, m0, 1, 0, 0, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val last = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        cal.set(Calendar.DAY_OF_MONTH, if (day > last) last else day)
+        return cal.timeInMillis
+    }
+
+    /** بداية الدورة اللي إحنا فيها دلوقتي. من غير تاريخ تجديد = أول الشهر الميلادي. */
+    fun cycleStart(now: Long, day: Int): Long {
+        if (day !in 1..31) return monthStart(now)
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH)
+        val thisMonth = renewAt(y, m, day)
+        return if (now >= thisMonth) thisMonth else renewAt(y, m - 1, day)
+    }
+
+    fun cycleStart(c: Context): Long = cycleStart(System.currentTimeMillis(), renewDay(c))
+
+    /** لحظة التجديد الجاية — يعني نهاية الدورة الحالية (مش داخلة فيها). */
+    fun cycleEnd(now: Long, day: Int): Long {
+        if (day !in 1..31) {
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = monthStart(now)
+            cal.add(Calendar.MONTH, 1)
+            return cal.timeInMillis
+        }
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = cycleStart(now, day)
+        return renewAt(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, day)
+    }
+
+    private fun daysBetween(fromMs: Long, toMs: Long): Int {
+        val d = Math.round((toMs - fromMs).toDouble() / 86400000.0).toInt()
+        return if (d < 1) 1 else d
+    }
+
+    /** عدد أيام الدورة كلها. */
+    fun cycleDays(now: Long, day: Int): Int =
+        daysBetween(cycleStart(now, day), cycleEnd(now, day))
+
+    /** فاضل كام يوم لحد التجديد (النهاردة محسوب). */
+    fun daysLeft(now: Long, day: Int): Int {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return daysBetween(cal.timeInMillis, cycleEnd(now, day))
+    }
+
     fun dayKey(now: Long): String {
         val cal = Calendar.getInstance()
         cal.timeInMillis = now
@@ -135,12 +211,18 @@ object QuotaCore {
         prefs(c).edit().putString(KEY_DAILY, o.toString()).apply()
     }
 
-    fun ensureMonth(c: Context) {
+    /**
+     * بيضمن إن إحنا على الدورة الصح: لو الدورة اتغيّرت (عدّى تاريخ التجديد)
+     * بيصفّر المستهلك بس — سجل الأيام القديم بيفضل محفوظ للرسم البياني.
+     */
+    fun ensureCycle(c: Context) {
         val p = prefs(c)
-        val k = monthKey()
-        if (p.getString(KEY_MONTH, "") != k) {
+        val day = if (p.getInt(KEY_RENEW_DAY, 0) in 1..31) p.getInt(KEY_RENEW_DAY, 0) else 0
+        val k = dayKey(cycleStart(System.currentTimeMillis(), day))
+        if (p.getString(KEY_CYCLE, "") != k) {
             p.edit()
-                .putString(KEY_MONTH, k)
+                .putString(KEY_CYCLE, k)
+                .putString(KEY_MONTH, monthKey())
                 .putLong(KEY_USED, 0L)
                 .putLong(KEY_LAST, -1L)
                 .putString(KEY_NOTIFIED, "")
@@ -651,21 +733,63 @@ object QuotaCore {
         return if (allowProbe) routerIsHome(c, false) else routerCachedMatch(c)
     }
 
-    fun wifiBytesSince(c: Context, start: Long): Long {
-        if (!hasUsageAccess(c)) return -1L
+    /** قراية خام من عدادات أندرويد: rx و tx ورسالة خطأ لو حصلت. */
+    data class NetReading(val rx: Long, val tx: Long, val error: String) {
+        val ok: Boolean get() = error.isEmpty()
+        val total: Long get() = if (ok && rx >= 0 && tx >= 0) rx + tx else -1L
+    }
+
+    /**
+     * استهلاك الواي فاي للجهاز كله من بداية الدورة لحد دلوقتي.
+     * الواي فاي بس (TYPE_WIFI)، ومش بنجمع الموبايل داتا خالص.
+     */
+    fun wifiReading(c: Context, start: Long): NetReading {
+        if (!hasUsageAccess(c)) return NetReading(-1L, -1L, "مفيش إذن الوصول للاستخدام")
         return try {
             val nsm = c.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
-                ?: return -1L
+                ?: return NetReading(-1L, -1L, "NetworkStatsManager مش موجود")
             val end = System.currentTimeMillis()
-            if (end <= start) return 0L
+            if (end <= start) return NetReading(0L, 0L, "")
             // querySummaryForDevice بترجع Bucket فيه rx/tx، مش رقم.
             val bucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, start, end)
-                ?: return -1L
-            bucket.rxBytes + bucket.txBytes
+                ?: return NetReading(-1L, -1L, "العداد رجع null")
+            NetReading(bucket.rxBytes, bucket.txBytes, "")
         } catch (e: Exception) {
-            -1L
+            NetReading(-1L, -1L, e.javaClass.simpleName + ": " + (e.message ?: ""))
         }
     }
+
+    /** نفس القراية بس للتطبيق نفسه (uid) — للتشخيص بس. */
+    fun uidWifiReading(c: Context, start: Long): NetReading {
+        if (!hasUsageAccess(c)) return NetReading(-1L, -1L, "مفيش إذن الوصول للاستخدام")
+        return try {
+            val nsm = c.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return NetReading(-1L, -1L, "NetworkStatsManager مش موجود")
+            val end = System.currentTimeMillis()
+            if (end <= start) return NetReading(0L, 0L, "")
+            val stats = nsm.queryDetailsForUid(
+                ConnectivityManager.TYPE_WIFI,
+                null,
+                start,
+                end,
+                Process.myUid()
+            ) ?: return NetReading(-1L, -1L, "queryDetailsForUid رجع null")
+            var rx = 0L
+            var tx = 0L
+            val b = NetworkStats.Bucket()
+            while (stats.hasNextBucket()) {
+                stats.getNextBucket(b)
+                rx += b.rxBytes
+                tx += b.txBytes
+            }
+            stats.close()
+            NetReading(rx, tx, "")
+        } catch (e: Exception) {
+            NetReading(-1L, -1L, e.javaClass.simpleName + ": " + (e.message ?: ""))
+        }
+    }
+
+    fun wifiBytesSince(c: Context, start: Long): Long = wifiReading(c, start).total
 
     fun networksArray(c: Context): JSONArray {
         return try {
@@ -739,7 +863,7 @@ object QuotaCore {
      * نقطة جديدة من غير ما نضيف حاجة، فمفيش عدّ مزدوج ولا فترة مش محسوبة.
      */
     fun tick(c: Context): Boolean {
-        ensureMonth(c)
+        ensureCycle(c)
         val p = prefs(c)
         val now = System.currentTimeMillis()
         val w = wifiInfo(c)
@@ -750,7 +874,7 @@ object QuotaCore {
             return home
         }
 
-        val cum = wifiBytesSince(c, monthStart())
+        val cum = wifiBytesSince(c, cycleStart(c))
         if (cum < 0L) {
             p.edit().putLong(KEY_LAST_AT, now).apply()
             return home
@@ -796,6 +920,7 @@ object QuotaCore {
             .putLong(KEY_LAST, -1L)
             .putLong(KEY_LAST_AT, 0L)
             .putString(KEY_MONTH, monthKey())
+            .putString(KEY_CYCLE, dayKey(cycleStart(c)))
             .putString(KEY_NOTIFIED, "")
             .apply()
     }
@@ -816,7 +941,7 @@ object QuotaCore {
     }
 
     fun stateMap(c: Context): Map<String, Any?> {
-        ensureMonth(c)
+        ensureCycle(c)
         val p = prefs(c)
         val w = wifiInfo(c)
         val nets = ArrayList<Map<String, String>>()
@@ -829,7 +954,15 @@ object QuotaCore {
         val nowMs = System.currentTimeMillis()
         val daily = dailyJson(c)
         val dailyList = ArrayList<Map<String, Any?>>()
-        val monthPrefix = monthKey(nowMs) + "-"
+        val rd = renewDay(c)
+        val cStart = cycleStart(nowMs, rd)
+        val cEnd = cycleEnd(nowMs, rd)
+        val cDays = cycleDays(nowMs, rd)
+        val dLeft = daysLeft(nowMs, rd)
+        val cycleFrom = dayKey(cStart)
+        val cycleTo = dayKey(cEnd - 1L)
+        val raw = wifiReading(c, cStart)
+        val rawUid = uidWifiReading(c, cStart)
         val todayK = dayKey(nowMs)
         val weekStartKey = dayKey(nowMs - 6L * 24L * 60L * 60L * 1000L)
         var todayBytes = 0L
@@ -838,7 +971,7 @@ object QuotaCore {
         while (dk.hasNext()) {
             val k = dk.next()
             val v = daily.optLong(k, 0L)
-            if (k.startsWith(monthPrefix)) {
+            if (k >= cycleFrom && k <= cycleTo) {
                 dailyList.add(mapOf("date" to k, "bytes" to v))
             }
             if (k == todayK) todayBytes = v
@@ -881,6 +1014,19 @@ object QuotaCore {
             "ssidWifiManager" to wmSsid,
             "ssidCallback" to cbSsid,
             "networks" to nets,
+            "renewDay" to rd,
+            "cycleStart" to cStart,
+            "cycleEnd" to cEnd,
+            "cycleDays" to cDays,
+            "daysLeft" to dLeft,
+            "cycleDay" to (cDays - dLeft + 1),
+            "rawRx" to raw.rx,
+            "rawTx" to raw.tx,
+            "rawError" to raw.error,
+            "rawUidRx" to rawUid.rx,
+            "rawUidTx" to rawUid.tx,
+            "rawUidError" to rawUid.error,
+            "lastCum" to p.getLong(KEY_LAST, -1L),
             "now" to nowMs
         )
     }

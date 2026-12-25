@@ -133,17 +133,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   double _periodTarget() {
     if (!_s.hasQuota) return 0;
-    final int dm = daysInMonth(_s.nowMillis);
-    if (dm <= 0) return 0;
-    if (_period == 0) return _s.quotaBytes / dm;
-    if (_period == 1) return _s.quotaBytes * (dm < 7 ? dm : 7) / dm;
+    final int cd = _s.cycleDays > 0 ? _s.cycleDays : 30;
+    if (_period == 0) return _s.quotaBytes / cd;
+    if (_period == 1) return _s.quotaBytes * (cd < 7 ? cd : 7) / cd;
     return _s.quotaBytes.toDouble();
+  }
+
+  /// سطر التجديد: «التجديد يوم 12 — فاضل 7 أيام (12 يناير)».
+  String _renewLine() {
+    if (!_s.hasRenewDay) {
+      return 'مفيش تاريخ تجديد — بنحسب على الشهر الميلادي';
+    }
+    final int d = _s.daysLeft;
+    final String days = d == 1 ? 'يوم واحد' : '$d أيام';
+    return 'التجديد يوم ${_s.renewDay} — فاضل $days '
+        '(${fmtDayMonthAr(_s.nextRenewalDate)})';
   }
 
   String _periodName() {
     if (_period == 0) return 'النهاردة';
     if (_period == 1) return 'آخر 7 أيام';
-    return 'الشهر ده';
+    return 'الدورة';
   }
 
   @override
@@ -227,7 +237,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onPressed: () async {
                 await Baqty.openUsageAccess();
               },
-              child: const Text('افتح الإعدادات وفعّله'),
+              child: const Text('دوس هنا وفعّله'),
             ),
           ],
         ),
@@ -443,7 +453,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const SizedBox(width: 6),
               _chip('الأسبوع', 1),
               const SizedBox(width: 6),
-              _chip('الشهر', 2),
+              _chip('الدورة', 2),
             ],
           ),
           const SizedBox(height: 16),
@@ -505,15 +515,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Row(
             children: <Widget>[
               Expanded(
-                child: _stat('فاضل في الشهر',
+                child: _stat('فاضل في الدورة',
                     _s.hasQuota ? fmtBytes(_s.remainingBytes) : '—', kLime),
               ),
               Container(width: 1, height: 34, color: kSurface2),
               Expanded(
-                child: _stat('باقي في الشهر',
-                    '${daysLeftInMonth(_s.nowMillis)} يوم', kText),
+                child: _stat('باقي للتجديد',
+                    _s.daysLeft > 0 ? '${_s.daysLeft} يوم' : '—', kText),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _renewLine(),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: kMuted, fontSize: 12),
           ),
           if (!_s.hasQuota) ...<Widget>[
             const SizedBox(height: 14),
@@ -524,7 +540,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               onPressed: _editQuota,
-              child: const Text('حدد باقة الشهر',
+              child: const Text('حدد الباقة',
                   style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
@@ -769,7 +785,26 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               children: <Widget>[
                 ListTile(
-                  title: const Text('الباقة الشهرية'),
+                  title: const Text('تاريخ التجديد'),
+                  subtitle: Text(
+                    _s.hasRenewDay
+                        ? 'يوم ${_s.renewDay} من كل شهر — التجديد الجاي '
+                            '${fmtDayMonthAr(_s.nextRenewalDate)}'
+                        : 'مش محدد — بنحسب بالشهر الميلادي',
+                    style: const TextStyle(color: kMuted),
+                  ),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    final int? day =
+                        await showRenewDayDialog(context, _s.renewDay);
+                    if (day == null) return;
+                    await Baqty.setRenewDay(day < 0 ? 0 : day);
+                    await _load();
+                  },
+                ),
+                const Divider(height: 1, color: kSurface2),
+                ListTile(
+                  title: const Text('الباقة'),
                   subtitle: Text(
                     _s.hasQuota ? fmtGbShort(_s.quotaBytes) + ' جيجا' : 'مش محددة',
                     style: const TextStyle(color: kMuted),
@@ -856,7 +891,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const Divider(height: 1, color: kSurface2),
                 ListTile(
-                  title: const Text('ابدأ الشهر من جديد'),
+                  title: const Text('ابدأ الدورة من جديد'),
                   subtitle: const Text(
                       'بيصفّر المستهلك وسجل الأيام من غير ما تغيّر الباقة',
                       style: TextStyle(color: kMuted, fontSize: 12)),
@@ -901,6 +936,24 @@ class _SettingsPageState extends State<SettingsPage> {
           _diagRow('اسم الشبكة مقروء', _s.nameKnown ? 'أيوه' : 'لأ'),
           _diagRow('أندرويد', '${_s.sdkInt}'),
           _diagRow('إذن الأجهزة القريبة', _s.nearbyGranted ? 'ممنوح' : 'مش ممنوح'),
+          _diagRow('إذن الوصول للاستخدام',
+              _s.usageAccess ? 'ممنوح' : 'مش ممنوح — من غيره مفيش عدّ'),
+          _diagRow(
+              'قراية العدادات (rx+tx)',
+              _s.rawError.isNotEmpty
+                  ? _s.rawError
+                  : (_s.rawTotal < 0 ? 'مش متاحة' : fmtBytes(_s.rawTotal))),
+          _diagRow(
+              'قراية التطبيق لوحده',
+              _s.rawUidError.isNotEmpty
+                  ? _s.rawUidError
+                  : fmtBytes(_s.rawUidRx + _s.rawUidTx)),
+          _diagRow('آخر قراية متخزنة',
+              _s.lastCum < 0 ? 'لسه مفيش' : fmtBytes(_s.lastCum)),
+          _diagRow('يوم التجديد',
+              _s.hasRenewDay ? '${_s.renewDay}' : 'مش محدد (شهر ميلادي)'),
+          _diagRow('بداية الدورة', fmtDayMonthAr(_s.cycleStartDate)),
+          _diagRow('آخر يوم في الدورة', fmtDayMonthAr(_s.cycleLastDate)),
           _diagRow('المسار ١', _s.ssidTransport.isEmpty ? '—' : _s.ssidTransport),
           _diagRow('المسار ٢', _s.ssidWifiManager.isEmpty ? '—' : _s.ssidWifiManager),
           _diagRow('المسار ٣', _s.ssidCallback.isEmpty ? '—' : _s.ssidCallback),

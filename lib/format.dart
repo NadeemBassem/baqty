@@ -17,23 +17,8 @@ String fmtGbShort(int bytes) {
   return v.toStringAsFixed(2);
 }
 
-/// الأيام الباقية في الشهر الحالي، شامل النهاردة.
-int daysLeftInMonth(int nowMillis) {
-  final DateTime now = nowMillis > 0
-      ? DateTime.fromMillisecondsSinceEpoch(nowMillis)
-      : DateTime.now();
-  final DateTime today = DateTime(now.year, now.month, now.day);
-  final DateTime lastDay = DateTime(now.year, now.month + 1, 0);
-  return lastDay.difference(today).inDays + 1;
-}
-
-/// عدد أيام الشهر الحالي.
-int daysInMonth(int nowMillis) {
-  final DateTime now = nowMillis > 0
-      ? DateTime.fromMillisecondsSinceEpoch(nowMillis)
-      : DateTime.now();
-  return DateTime(now.year, now.month + 1, 0).day;
-}
+/// تاريخ مختصر بالعربي: «12 ديسمبر».
+String fmtDayMonthAr(DateTime d) => '${d.day} ${monthNameAr(d.month)}';
 
 /// اسم الشهر بالعربي.
 String monthNameAr(int month) {

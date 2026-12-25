@@ -60,6 +60,8 @@ class QuotaService : Service() {
             } catch (e: Exception) {
             }
             step()
+            // لازم نرجّع العدّاد الدوري، وإلا العدّ بيقف بعد أول تكة (ده اللي كان بيخلي الرقم صفر).
+            startTicker()
         }
     }
 
@@ -67,7 +69,13 @@ class QuotaService : Service() {
         worker.removeCallbacks(ticker)
         worker.removeCallbacks(probeOnce)
         worker.post(probeOnce)
+        startTicker()
         return START_STICKY
+    }
+
+    private fun startTicker() {
+        worker.removeCallbacks(ticker)
+        worker.postDelayed(ticker, INTERVAL_MS)
     }
 
     override fun onDestroy() {
@@ -136,8 +144,10 @@ class QuotaService : Service() {
         val p = QuotaCore.prefs(this)
         val used = p.getLong(QuotaCore.KEY_USED, 0L)
         val quota = p.getLong(QuotaCore.KEY_QUOTA, 0L)
+        val canRead = QuotaCore.hasUsageAccess(this)
         return when {
             quota <= 0L -> "اختار باقة الشهر عشان نبدأ نعدّ"
+            !canRead -> "مستني إذن الوصول للاستخدام عشان نعدّ"
             used >= quota -> "خلصت الباقة. اضغط عشان تفصل الواي فاي"
             home -> "بيعدّ دلوقتي: ${gb(used)} من ${gb(quota)} جيجا"
             else -> "العدّ واقف لحد ما ترجع شبكة البيت"

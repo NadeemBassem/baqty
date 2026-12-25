@@ -56,6 +56,19 @@ class QuotaState {
     required this.todayBytes,
     required this.weekBytes,
     required this.nowMillis,
+    required this.renewDay,
+    required this.daysLeft,
+    required this.cycleStart,
+    required this.cycleEnd,
+    required this.cycleDays,
+    required this.cycleDay,
+    required this.rawRx,
+    required this.rawTx,
+    required this.rawError,
+    required this.rawUidRx,
+    required this.rawUidTx,
+    required this.rawUidError,
+    required this.lastCum,
   });
 
   final int usedBytes;
@@ -95,6 +108,51 @@ class QuotaState {
   final int todayBytes;
   final int weekBytes;
   final int nowMillis;
+
+  /// يوم التجديد في الشهر (١..٣١)، أو ٠ لو المستخدم محددش تاريخ تجديد.
+  final int renewDay;
+
+  /// فاضل كام يوم لحد التجديد (النهاردة محسوب).
+  final int daysLeft;
+
+  /// أول لحظة في الدورة الحالية (بالمللي ثانية).
+  final int cycleStart;
+
+  /// لحظة التجديد الجاية — نهاية الدورة الحالية.
+  final int cycleEnd;
+
+  /// عدد أيام الدورة كلها.
+  final int cycleDays;
+
+  /// إحنا في أنهي يوم من الدورة (يبدأ من ١).
+  final int cycleDay;
+
+  /// قراية عدادات أندرويد الخام للواي فاي (rx/tx) من بداية الدورة. -1 يعني فشل.
+  final int rawRx;
+  final int rawTx;
+  final String rawError;
+
+  /// نفس القراية بس للتطبيق نفسه — للتشخيص.
+  final int rawUidRx;
+  final int rawUidTx;
+  final String rawUidError;
+
+  /// آخر قراية تراكمية اتخزنت (اللي بنحسب عليها الفرق). -1 يعني لسه مفيش.
+  final int lastCum;
+
+  bool get hasRenewDay => renewDay >= 1 && renewDay <= 31;
+
+  /// إجمالي قراية العدادات، أو -1 لو مش متاحة.
+  int get rawTotal =>
+      (rawError.isEmpty && rawRx >= 0 && rawTx >= 0) ? rawRx + rawTx : -1;
+
+  DateTime get cycleStartDate =>
+      DateTime.fromMillisecondsSinceEpoch(cycleStart);
+
+  /// آخر يوم في الدورة (يوم التجديد مش داخل فيها).
+  DateTime get cycleLastDate => DateTime.fromMillisecondsSinceEpoch(cycleEnd - 1);
+
+  DateTime get nextRenewalDate => DateTime.fromMillisecondsSinceEpoch(cycleEnd);
 
   bool get hasQuota => quotaBytes > 0;
   bool get exceeded => hasQuota && usedBytes >= quotaBytes;
@@ -150,6 +208,19 @@ class QuotaState {
     todayBytes: 0,
     weekBytes: 0,
     nowMillis: 0,
+    renewDay: 0,
+    daysLeft: 0,
+    cycleStart: 0,
+    cycleEnd: 0,
+    cycleDays: 0,
+    cycleDay: 0,
+    rawRx: -1,
+    rawTx: -1,
+    rawError: '',
+    rawUidRx: -1,
+    rawUidTx: -1,
+    rawUidError: '',
+    lastCum: -1,
   );
 
   factory QuotaState.fromMap(Map<dynamic, dynamic> m) {
@@ -213,6 +284,19 @@ class QuotaState {
       isHome: _asBool(m['isHome']),
       networks: nets,
       nowMillis: _asInt(m['now']),
+      renewDay: _asInt(m['renewDay']),
+      daysLeft: _asInt(m['daysLeft']),
+      cycleStart: _asInt(m['cycleStart']),
+      cycleEnd: _asInt(m['cycleEnd']),
+      cycleDays: _asInt(m['cycleDays']),
+      cycleDay: _asInt(m['cycleDay']),
+      rawRx: _asInt(m['rawRx']),
+      rawTx: _asInt(m['rawTx']),
+      rawError: _asStr(m['rawError']),
+      rawUidRx: _asInt(m['rawUidRx']),
+      rawUidTx: _asInt(m['rawUidTx']),
+      rawUidError: _asStr(m['rawUidError']),
+      lastCum: _asInt(m['lastCum']),
     );
   }
 }
@@ -244,6 +328,9 @@ class Baqty {
       _call('removeNetwork', <String, dynamic>{'ssid': ssid});
   static Future<void> setCounting(bool on) =>
       _call('setCounting', <String, dynamic>{'on': on});
+  /// يوم التجديد في الشهر. ٠ معناها رجّع الحساب للشهر الميلادي.
+  static Future<void> setRenewDay(int day) =>
+      _call('setRenewDay', <String, dynamic>{'day': day});
   static Future<void> resetMonth() => _call('resetMonth', <String, dynamic>{});
   static Future<void> openUsageAccess() => _call('openUsageAccess', <String, dynamic>{});
   static Future<void> openWifiSettings() => _call('openWifi', <String, dynamic>{});
