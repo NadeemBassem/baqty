@@ -27,6 +27,14 @@ int daysLeftInMonth(int nowMillis) {
   return lastDay.difference(today).inDays + 1;
 }
 
+/// عدد أيام الشهر الحالي.
+int daysInMonth(int nowMillis) {
+  final DateTime now = nowMillis > 0
+      ? DateTime.fromMillisecondsSinceEpoch(nowMillis)
+      : DateTime.now();
+  return DateTime(now.year, now.month + 1, 0).day;
+}
+
 /// اسم الشهر بالعربي.
 String monthNameAr(int month) {
   const List<String> names = <String>[

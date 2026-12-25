@@ -11,6 +11,12 @@ class HomeNetwork {
   String get label => ssid.isNotEmpty ? ssid : bssid;
 }
 
+class DayUsage {
+  const DayUsage({required this.date, required this.bytes});
+  final String date;
+  final int bytes;
+}
+
 class QuotaState {
   const QuotaState({
     required this.usedBytes,
@@ -24,6 +30,9 @@ class QuotaState {
     required this.wifiConnected,
     required this.isHome,
     required this.networks,
+    required this.daily,
+    required this.todayBytes,
+    required this.weekBytes,
     required this.nowMillis,
   });
 
@@ -38,6 +47,9 @@ class QuotaState {
   final bool wifiConnected;
   final bool isHome;
   final List<HomeNetwork> networks;
+  final List<DayUsage> daily;
+  final int todayBytes;
+  final int weekBytes;
   final int nowMillis;
 
   bool get hasQuota => quotaBytes > 0;
@@ -68,6 +80,9 @@ class QuotaState {
     wifiConnected: false,
     isHome: false,
     networks: <HomeNetwork>[],
+    daily: <DayUsage>[],
+    todayBytes: 0,
+    weekBytes: 0,
     nowMillis: 0,
   );
 
@@ -81,8 +96,24 @@ class QuotaState {
         }
       }
     }
+    final List<DayUsage> days = <DayUsage>[];
+    final dynamic rawDays = m['daily'];
+    if (rawDays is List) {
+      for (final dynamic item in rawDays) {
+        if (item is Map) {
+          days.add(DayUsage(
+            date: _asStr(item['date']),
+            bytes: _asInt(item['bytes']),
+          ));
+        }
+      }
+    }
+    days.sort((DayUsage a, DayUsage b) => a.date.compareTo(b.date));
     return QuotaState(
       usedBytes: _asInt(m['usedBytes']),
+      todayBytes: _asInt(m['todayBytes']),
+      weekBytes: _asInt(m['weekBytes']),
+      daily: days,
       quotaBytes: _asInt(m['quotaBytes']),
       counting: _asBool(m['counting']),
       usageAccess: _asBool(m['usageAccess']),

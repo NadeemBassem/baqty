@@ -14,6 +14,7 @@ import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 
 data class WifiState(val connected: Boolean, val ssid: String, val bssid: String)
 
@@ -28,6 +29,7 @@ object QuotaCore {
     const val KEY_NOTIFIED = "notified_month"
     const val KEY_ONBOARDED = "onboarded"
     const val KEY_LAST_AT = "last_at"
+    const val KEY_DAILY = "daily"
 
     /** لو الخدمة اتأخرت أكتر من كده (النظام وقّفها) بنبدأ عدّ جديد بدل ما نحسب فترة مش متأكدين منها. */
     private const val MAX_GAP_MS = 10 * 60 * 1000L
@@ -52,6 +54,43 @@ object QuotaCore {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
+    }
+
+    fun dayKey(now: Long): String {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    fun dailyJson(c: Context): JSONObject {
+        return try {
+            JSONObject(prefs(c).getString(KEY_DAILY, "{}"))
+        } catch (e: Exception) {
+            JSONObject()
+        }
+    }
+
+    /** بيضيف بايتات النهاردة في سجل الأيام (عشان الرسم البياني بعدين). */
+    fun addDaily(c: Context, bytes: Long, now: Long) {
+        if (bytes <= 0L) return
+        val o = dailyJson(c)
+        val k = dayKey(now)
+        o.put(k, o.optLong(k, 0L) + bytes)
+        val cutoffKey = dayKey(now - 70L * 24L * 60L * 60L * 1000L)
+        val drop = ArrayList<String>()
+        val it = o.keys()
+        while (it.hasNext()) {
+            val key = it.next()
+            if (key < cutoffKey) drop.add(key)
+        }
+        for (d in drop) o.remove(d)
+        prefs(c).edit().putString(KEY_DAILY, o.toString()).apply()
     }
 
     fun ensureMonth(c: Context) {
@@ -221,7 +260,12 @@ object QuotaCore {
             val lastAt = p.getLong(KEY_LAST_AT, 0L)
             val fresh = lastAt > 0L && (now - lastAt) <= MAX_GAP_MS
             var used = p.getLong(KEY_USED, 0L)
-            if (fresh && last in 0..cum) used += (cum - last)
+            var delta = 0L
+            if (fresh && last in 0..cum) delta = cum - last
+            if (delta > 0L) {
+                used += delta
+                addDaily(c, delta, now)
+            }
             p.edit()
                 .putLong(KEY_USED, used)
                 .putLong(KEY_LAST, cum)
@@ -246,6 +290,7 @@ object QuotaCore {
     fun resetMonth(c: Context) {
         val p = prefs(c)
         p.edit()
+            .putString(KEY_DAILY, "{}")
             .putLong(KEY_USED, 0L)
             .putLong(KEY_LAST, -1L)
             .putLong(KEY_LAST_AT, 0L)
@@ -279,8 +324,29 @@ object QuotaCore {
             val o = arr.optJSONObject(i) ?: continue
             nets.add(mapOf("ssid" to o.optString("ssid", ""), "bssid" to o.optString("bssid", "")))
         }
+        val nowMs = System.currentTimeMillis()
+        val daily = dailyJson(c)
+        val dailyList = ArrayList<Map<String, Any?>>()
+        val monthPrefix = monthKey(nowMs) + "-"
+        val todayK = dayKey(nowMs)
+        val weekStartKey = dayKey(nowMs - 6L * 24L * 60L * 60L * 1000L)
+        var todayBytes = 0L
+        var weekBytes = 0L
+        val dk = daily.keys()
+        while (dk.hasNext()) {
+            val k = dk.next()
+            val v = daily.optLong(k, 0L)
+            if (k.startsWith(monthPrefix)) {
+                dailyList.add(mapOf("date" to k, "bytes" to v))
+            }
+            if (k == todayK) todayBytes = v
+            if (k >= weekStartKey && k <= todayK) weekBytes += v
+        }
         return mapOf(
             "usedBytes" to p.getLong(KEY_USED, 0L),
+            "todayBytes" to todayBytes,
+            "weekBytes" to weekBytes,
+            "daily" to dailyList,
             "quotaBytes" to p.getLong(KEY_QUOTA, 0L),
             "counting" to p.getBoolean(KEY_COUNTING, true),
             "usageAccess" to hasUsageAccess(c),
@@ -291,7 +357,7 @@ object QuotaCore {
             "wifiConnected" to w.connected,
             "isHome" to isHome(c, w.ssid, w.bssid),
             "networks" to nets,
-            "now" to System.currentTimeMillis()
+            "now" to nowMs
         )
     }
 }

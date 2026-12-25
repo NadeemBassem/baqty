@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'chart_page.dart';
 import 'dialogs.dart';
 import 'format.dart';
 import 'onboarding.dart';
@@ -16,6 +17,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   QuotaState _s = QuotaState.empty;
   bool _loaded = false;
+  int _period = 0;
   Timer? _timer;
 
   @override
@@ -78,6 +80,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await Baqty.addNetwork(net.ssid, net.bssid);
     await _refresh();
     _say('ضفنا ${net.ssid}');
+  }
+
+  int _periodBytes() {
+    if (_period == 0) return _s.todayBytes;
+    if (_period == 1) return _s.weekBytes;
+    return _s.usedBytes;
+  }
+
+  double _periodTarget() {
+    if (!_s.hasQuota) return 0;
+    final int dm = daysInMonth(_s.nowMillis);
+    if (dm <= 0) return 0;
+    if (_period == 0) return _s.quotaBytes / dm;
+    if (_period == 1) return _s.quotaBytes * (dm < 7 ? dm : 7) / dm;
+    return _s.quotaBytes.toDouble();
+  }
+
+  String _periodName() {
+    if (_period == 0) return 'النهاردة';
+    if (_period == 1) return 'آخر 7 أيام';
+    return 'الشهر ده';
   }
 
   @override
@@ -242,42 +265,66 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _chip(String label, int index) {
+    final bool on = _period == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _period = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: on ? kLime : kSurface2,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: on ? Colors.black : kMuted,
+              fontSize: 12,
+              fontWeight: on ? FontWeight.w700 : FontWeight.w400,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _usageCard() {
-    final double pct = _s.hasQuota ? (_s.usedBytes / _s.quotaBytes) * 100 : 0.0;
-    final Color main = _s.exceeded ? kWarn : kLime;
-    final DateTime now = _s.nowMillis > 0
-        ? DateTime.fromMillisecondsSinceEpoch(_s.nowMillis)
-        : DateTime.now();
+    final double target = _periodTarget();
+    final int bytes = _periodBytes();
+    final double ratio = target > 0 ? bytes / target : 0.0;
+    final double shown = ratio < 0 ? 0.0 : (ratio > 1 ? 1.0 : ratio);
+    final bool over = target > 0 && bytes >= target;
+    final Color main = over ? kWarn : kLime;
+    final String pctText = target > 0 ? '${(ratio * 100).toStringAsFixed(0)}%' : '—';
+
     return _box(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text('باقة ${monthNameAr(now.month)}',
-                  style: const TextStyle(
-                      color: kMuted, fontSize: 13, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              TextButton(
-                onPressed: _editQuota,
-                child: const Text('تعديل الباقة',
-                    style: TextStyle(color: kLime, fontSize: 13)),
-              ),
+              _chip('النهاردة', 0),
+              const SizedBox(width: 6),
+              _chip('الأسبوع', 1),
+              const SizedBox(width: 6),
+              _chip('الشهر', 2),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 16),
           Center(
             child: SizedBox(
-              width: 186,
-              height: 186,
+              width: 184,
+              height: 184,
               child: Stack(
                 alignment: Alignment.center,
                 children: <Widget>[
                   SizedBox(
-                    width: 186,
-                    height: 186,
+                    width: 184,
+                    height: 184,
                     child: CircularProgressIndicator(
-                      value: _s.hasQuota ? _s.ratio : 0.0,
+                      value: shown,
                       strokeWidth: 14,
                       backgroundColor: kSurface2,
                       valueColor: AlwaysStoppedAnimation<Color>(main),
@@ -287,35 +334,50 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Text(
-                        _s.hasQuota ? '${pct.toStringAsFixed(0)}%' : '—',
+                        pctText,
                         style: TextStyle(
-                            fontSize: 42,
+                            fontSize: 40,
                             fontWeight: FontWeight.w800,
                             color: main),
                       ),
-                      Text(
-                        _s.hasQuota ? 'من الباقة' : 'مفيش باقة محددة',
-                        style: const TextStyle(color: kMuted, fontSize: 12),
-                      ),
+                      Text(_periodName(),
+                          style: const TextStyle(color: kMuted, fontSize: 12)),
                     ],
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
+          Text(
+            target > 0
+                ? '${fmtGbShort(bytes)} من ${fmtGbShort(target.round())} جيجا'
+                : 'مفيش باقة محددة',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                color: kText, fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            target > 0
+                ? (over
+                    ? 'عدّيت حصة ${_periodName()}'
+                    : 'فاضل ${fmtGbShort((target - bytes).round())} جيجا في ${_periodName()}')
+                : 'حدد الباقة عشان نعرف نحسب',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: over ? kWarn : kMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 16),
           Row(
             children: <Widget>[
               Expanded(
-                child: _stat('استهلكت', fmtBytes(_s.usedBytes), kText),
+                child: _stat('فاضل في الشهر',
+                    _s.hasQuota ? fmtBytes(_s.remainingBytes) : '—', kLime),
               ),
-              Container(width: 1, height: 38, color: kSurface2),
+              Container(width: 1, height: 34, color: kSurface2),
               Expanded(
-                child: _stat('فاضل', _s.hasQuota ? fmtBytes(_s.remainingBytes) : '—', kLime),
-              ),
-              Container(width: 1, height: 38, color: kSurface2),
-              Expanded(
-                child: _stat('باقي في الشهر', '${daysLeftInMonth(_s.nowMillis)} يوم', kText),
+                child: _stat('باقي في الشهر',
+                    '${daysLeftInMonth(_s.nowMillis)} يوم', kText),
               ),
             ],
           ),
@@ -332,6 +394,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: kLime,
+              side: const BorderSide(color: kLime),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => UsageChartPage(state: _s)),
+              );
+              _refresh();
+            },
+            icon: const Icon(Icons.bar_chart, size: 18),
+            label: const Text('قارن الاستهلاك',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
         ],
       ),
     );
@@ -367,7 +447,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Expanded(
                 child: Text(
                   _s.wifiConnected
-                      ? (_s.isHome ? 'على شبكة البيت: ${_s.ssid}' : 'متصل بـ ${_s.ssid} (مش شبكة البيت)')
+                      ? (_s.isHome
+                          ? 'على شبكة البيت: ${_s.ssid}'
+                          : 'متصل بـ ${_s.ssid} (مش شبكة البيت)')
                       : 'مش متصل بأي واي فاي',
                   style: const TextStyle(color: kText, fontSize: 14),
                 ),
@@ -390,7 +472,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: Text(
                   !_s.counting
                       ? 'العدّ متوقف من الإعدادات'
-                      : (countingNow ? 'بيعدّ دلوقتي' : 'العدّ واقف لحد ما ترجع شبكة البيت'),
+                      : (countingNow
+                          ? 'بيعدّ دلوقتي'
+                          : 'العدّ واقف لحد ما ترجع شبكة البيت'),
                   style: const TextStyle(color: kMuted, fontSize: 13),
                 ),
               ),
@@ -438,11 +522,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(n.label,
-                                style: const TextStyle(color: kText, fontSize: 14)),
+                                style:
+                                    const TextStyle(color: kText, fontSize: 14)),
                             if (n.bssid.isNotEmpty)
                               Text(n.bssid,
                                   textDirection: TextDirection.ltr,
-                                  style: const TextStyle(color: kMuted, fontSize: 11)),
+                                  style: const TextStyle(
+                                      color: kMuted, fontSize: 11)),
                           ],
                         ),
                       ),
@@ -452,7 +538,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           await Baqty.removeNetwork(n.ssid);
                           await _refresh();
                         },
-                        icon: const Icon(Icons.delete_outline, color: kMuted, size: 20),
+                        icon: const Icon(Icons.delete_outline,
+                            color: kMuted, size: 20),
                       ),
                     ],
                   ),
@@ -526,7 +613,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   trailing: const Icon(Icons.chevron_left, color: kMuted),
                   onTap: () async {
-                    final int? bytes = await showQuotaDialog(context, _s.quotaBytes);
+                    final int? bytes =
+                        await showQuotaDialog(context, _s.quotaBytes);
                     if (bytes == null) return;
                     await Baqty.setQuota(bytes);
                     await _load();
@@ -559,7 +647,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 const Divider(height: 1, color: kSurface2),
                 ListTile(
                   title: const Text('تحسين البطارية'),
-                  subtitle: const Text('خليه مش خاضع للتحسين عشان يفضل يعدّ والتليفون مقفول',
+                  subtitle: const Text(
+                      'خليه مش خاضع للتحسين عشان يفضل يعدّ والتليفون مقفول',
                       style: TextStyle(color: kMuted, fontSize: 12)),
                   trailing: const Icon(Icons.chevron_left, color: kMuted),
                   onTap: () async {
@@ -605,7 +694,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 const Divider(height: 1, color: kSurface2),
                 ListTile(
                   title: const Text('ابدأ الشهر من جديد'),
-                  subtitle: const Text('بيصفّر المستهلك من غير ما تغيّر الباقة',
+                  subtitle: const Text(
+                      'بيصفّر المستهلك وسجل الأيام من غير ما تغيّر الباقة',
                       style: TextStyle(color: kMuted, fontSize: 12)),
                   trailing: const Icon(Icons.refresh, color: kMuted),
                   onTap: () async {
