@@ -64,6 +64,10 @@ class MainActivity : FlutterActivity() {
                         openWifi()
                         result.success(true)
                     }
+                    "openLocationSettings" -> {
+                        openLocationSettings()
+                        result.success(true)
+                    }
                     "openBattery" -> {
                         openBattery()
                         result.success(true)
@@ -106,6 +110,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun openLocationSettings() {
+        try {
+            val i = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+        }
+    }
+
     private fun openBattery() {
         try {
             val i = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -128,7 +141,13 @@ class MainActivity : FlutterActivity() {
 
     private fun askPermissions(result: MethodChannel.Result) {
         val wanted = ArrayList<String>()
-        if (!QuotaCore.hasLocation(this)) wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (!QuotaCore.hasLocation(this)) {
+            wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !QuotaCore.hasNearbyWifi(this)) {
+            wanted.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {

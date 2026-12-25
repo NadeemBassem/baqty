@@ -28,6 +28,9 @@ class QuotaState {
     required this.ssid,
     required this.bssid,
     required this.wifiConnected,
+    required this.nameKnown,
+    required this.locationEnabled,
+    required this.nearbyGranted,
     required this.isHome,
     required this.networks,
     required this.daily,
@@ -45,6 +48,9 @@ class QuotaState {
   final String ssid;
   final String bssid;
   final bool wifiConnected;
+  final bool nameKnown;
+  final bool locationEnabled;
+  final bool nearbyGranted;
   final bool isHome;
   final List<HomeNetwork> networks;
   final List<DayUsage> daily;
@@ -78,6 +84,9 @@ class QuotaState {
     ssid: '',
     bssid: '',
     wifiConnected: false,
+    nameKnown: false,
+    locationEnabled: false,
+    nearbyGranted: false,
     isHome: false,
     networks: <HomeNetwork>[],
     daily: <DayUsage>[],
@@ -122,6 +131,9 @@ class QuotaState {
       ssid: _asStr(m['ssid']),
       bssid: _asStr(m['bssid']),
       wifiConnected: _asBool(m['wifiConnected']),
+      nameKnown: _asBool(m['nameKnown']),
+      locationEnabled: _asBool(m['locationEnabled']),
+      nearbyGranted: _asBool(m['nearbyGranted']),
       isHome: _asBool(m['isHome']),
       networks: nets,
       nowMillis: _asInt(m['now']),
@@ -153,6 +165,8 @@ class Baqty {
   static Future<void> setOnboarded() => _call('setOnboarded', <String, dynamic>{});
   static Future<void> openAppSettings() => _call('openAppSettings', <String, dynamic>{});
   static Future<void> openBatterySettings() => _call('openBattery', <String, dynamic>{});
+  static Future<void> openLocationSettings() =>
+      _call('openLocationSettings', <String, dynamic>{});
 
   /// بيطلب إذن الموقع (لازم عشان نعرف اسم الشبكة) وإذن الإشعارات.
   static Future<bool> requestPermissions() async {

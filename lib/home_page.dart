@@ -133,7 +133,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
                 children: <Widget>[
                   if (!_s.usageAccess) _usageAccessCard(),
-                  if (!_s.locationGranted) _locationCard(),
+                  if (_s.wifiConnected && !_s.nameKnown) _wifiFixCard(),
                   if (_s.exceeded) _exceededCard(),
                   _usageCard(),
                   const SizedBox(height: 12),
@@ -192,31 +192,67 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _locationCard() {
+  Widget _wifiFixCard() {
+    final bool needPerm = !_s.locationGranted || !_s.nearbyGranted;
+    final bool needServices = !_s.locationEnabled;
+
+    String title;
+    String body;
+    if (needPerm) {
+      title = 'محتاجين إذن عشان نقرا اسم الشبكة';
+      body = 'إنت متصل بالواي فاي، بس أندرويد مش بيدّي اسم الشبكة لأي تطبيق من غير إذن الموقع. '
+          'الإذن ده مش بنستخدمه عشان نعرف مكانك، هو الطريقة الوحيدة اللي بيها نقرا اسم الشبكة '
+          'وعنوان الراوتر (الـ MAC).';
+    } else if (needServices) {
+      title = 'خدمات الموقع مقفولة في التليفون';
+      body = 'إنت متصل بالواي فاي، بس خدمات الموقع (الـ GPS) مقفولة على مستوى التليفون، '
+          'وأندرويد بيرفض يدّي اسم الشبكة وهي مقفولة. افتحها وهنقرا الاسم على طول.';
+    } else {
+      title = 'متصل بالواي فاي بس مش قادرين نقرا اسم الشبكة';
+      body = 'الأذونات وخدمات الموقع مفتوحة، بس التليفون لسه مش بيدّينا الاسم. جرّب تقفل الواي فاي '
+          'وتفتحه تاني، أو استخدم «ضيف شبكة بإيدك» تحت بالاسم والـ MAC.';
+    }
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: _box(
+        border: kWarn,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            const Text('محتاجين إذن الموقع',
-                style: TextStyle(
+            Text(title,
+                style: const TextStyle(
                     color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            const Text(
-              'أندرويد بيطلب إذن الموقع لأي تطبيق عايز يعرف اسم شبكة الواي فاي. '
-              'إحنا مش بنستخدم موقعك في أي حاجة تانية.',
-              style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+            Text(body,
+                style: const TextStyle(color: kMuted, fontSize: 13, height: 1.6)),
+            const SizedBox(height: 8),
+            Text(
+              'إذن الموقع: ${_s.locationGranted ? "ممنوح" : "مش ممنوح"} · '
+              'خدمات الموقع: ${_s.locationEnabled ? "مفتوحة" : "مقفولة"}'
+              '${_s.nearbyGranted ? "" : " · إذن الأجهزة القريبة: مش ممنوح"}',
+              style: const TextStyle(color: kMuted, fontSize: 11, height: 1.5),
             ),
             const SizedBox(height: 12),
+            if (needPerm) ...<Widget>[
+              FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: kLime, foregroundColor: Colors.black),
+                onPressed: () async {
+                  await Baqty.requestPermissions();
+                  await _refresh();
+                },
+                child: const Text('اسمح بالإذن'),
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton(
               style: OutlinedButton.styleFrom(
                   foregroundColor: kLime, side: const BorderSide(color: kLime)),
               onPressed: () async {
-                await Baqty.requestPermissions();
-                await _refresh();
+                await Baqty.openLocationSettings();
               },
-              child: const Text('اسمح'),
+              child: const Text('افتح خدمات الموقع'),
             ),
           ],
         ),
@@ -430,29 +466,46 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  String _wifiLine() {
+    if (!_s.wifiConnected) return 'مش متصل بأي واي فاي';
+    if (!_s.nameKnown) {
+      if (!_s.locationGranted) return 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
+      if (!_s.locationEnabled) return 'متصل بالواي فاي — خدمات الموقع مقفولة';
+      if (!_s.nearbyGranted) return 'متصل بالواي فاي — محتاجين إذن الأجهزة القريبة';
+      return 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
+    }
+    return _s.isHome
+        ? 'على شبكة البيت: ${_s.ssid}'
+        : 'متصل بـ ${_s.ssid} (مش شبكة البيت)';
+  }
+
+  String _countLine() {
+    if (!_s.counting) return 'العدّ متوقف من الإعدادات';
+    if (_s.isHome && !_s.usageAccess) {
+      return 'محتاجين إذن «الوصول للاستخدام» عشان نعدّ';
+    }
+    if (_s.isHome) return 'بيعدّ دلوقتي';
+    if (_s.wifiConnected && !_s.nameKnown) {
+      return 'العدّ واقف لحد ما نعرف اسم الشبكة';
+    }
+    return 'العدّ واقف لحد ما ترجع شبكة البيت';
+  }
+
   Widget _statusCard() {
     final bool countingNow = _s.isHome && _s.counting && _s.usageAccess;
+    final Color wifiColor = _s.isHome ? kLime : (_s.wifiConnected ? kWarn : kMuted);
     return _box(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Icon(
-                _s.isHome ? Icons.wifi : Icons.wifi_off,
-                color: _s.isHome ? kLime : kMuted,
-                size: 20,
-              ),
+              Icon(_s.wifiConnected ? Icons.wifi : Icons.wifi_off,
+                  color: wifiColor, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  _s.wifiConnected
-                      ? (_s.isHome
-                          ? 'على شبكة البيت: ${_s.ssid}'
-                          : 'متصل بـ ${_s.ssid} (مش شبكة البيت)')
-                      : 'مش متصل بأي واي فاي',
-                  style: const TextStyle(color: kText, fontSize: 14),
-                ),
+                child: Text(_wifiLine(),
+                    style: const TextStyle(color: kText, fontSize: 14)),
               ),
             ],
           ),
@@ -469,14 +522,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  !_s.counting
-                      ? 'العدّ متوقف من الإعدادات'
-                      : (countingNow
-                          ? 'بيعدّ دلوقتي'
-                          : 'العدّ واقف لحد ما ترجع شبكة البيت'),
-                  style: const TextStyle(color: kMuted, fontSize: 13),
-                ),
+                child: Text(_countLine(),
+                    style: const TextStyle(color: kMuted, fontSize: 13)),
               ),
             ],
           ),
@@ -549,12 +596,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             style: FilledButton.styleFrom(
               backgroundColor: kLime,
               foregroundColor: Colors.black,
+              disabledBackgroundColor: kSurface2,
+              disabledForegroundColor: kMuted,
               padding: const EdgeInsets.symmetric(vertical: 13),
             ),
-            onPressed: _addCurrent,
+            onPressed: (_s.wifiConnected && _s.nameKnown) ? _addCurrent : null,
             icon: const Icon(Icons.add),
             label: Text(
-              _s.wifiConnected ? 'دي شبكة البيت (${_s.ssid})' : 'اتصل بالشبكة الأول',
+              (_s.wifiConnected && _s.nameKnown)
+                  ? 'دي شبكة البيت (${_s.ssid})'
+                  : (_s.wifiConnected
+                      ? 'محتاجين نقرا اسم الشبكة الأول'
+                      : 'اتصل بالشبكة الأول'),
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),

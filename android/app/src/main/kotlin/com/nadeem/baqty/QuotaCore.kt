@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.location.LocationManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Process
@@ -16,7 +19,12 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
 
-data class WifiState(val connected: Boolean, val ssid: String, val bssid: String)
+data class WifiState(
+    val connected: Boolean,
+    val nameKnown: Boolean,
+    val ssid: String,
+    val bssid: String
+)
 
 object QuotaCore {
     const val PREFS = "baqty"
@@ -131,24 +139,115 @@ object QuotaCore {
         }
     }
 
+    /** هل فيه اتصال واي فاي شغال دلوقتي؟ (من غير أي إذن) */
+    fun isWifiTransportActive(c: Context): Boolean {
+        try {
+            val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val net = cm.activeNetwork
+            if (net != null) {
+                val caps = cm.getNetworkCapabilities(net)
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return true
+            }
+            // لو فيه VPN، الشبكة النشطة بتبقى الـ VPN نفسها؛ بندور على أي شبكة واي فاي متصلة.
+            @Suppress("DEPRECATION")
+            val all = cm.allNetworks
+            if (all != null) {
+                for (n in all) {
+                    val caps = cm.getNetworkCapabilities(n) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return true
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return false
+    }
+
+    /** هل خدمات الموقع مفتوحة على مستوى النظام؟ (أندرويد بيحتاجها عشان يدينا اسم الشبكة) */
+    fun locationServicesOn(c: Context): Boolean {
+        return try {
+            val lm = c.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= 28) {
+                lm.isLocationEnabled
+            } else {
+                @Suppress("DEPRECATION")
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun hasNearbyWifi(c: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return try {
+            c.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) ==
+                PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun readable(ssid: String, bssid: String): Boolean {
+        return ssid.isNotEmpty() && ssid != "<unknown ssid>" && ssid != "0x" &&
+            bssid.isNotEmpty() && bssid != "02:00:00:00:00:00"
+    }
+
+    /**
+     * بيقرا حالة الواي فاي. بيفرّق بين "مش متصل" و"متصل بس مش قادرين نقرا الاسم"
+     * عشان الواجهة تقول للمستخدم السبب الحقيقي.
+     */
     fun wifiInfo(c: Context): WifiState {
+        val connected = isWifiTransportActive(c)
+        var ssid = ""
+        var bssid = ""
+
+        // الطريقة القديمة، شغالة على كل الإصدارات لو إذن الموقع ممنوح.
         try {
             val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                ?: return WifiState(false, "", "")
-            if (!wm.isWifiEnabled) return WifiState(false, "", "")
             @Suppress("DEPRECATION")
-            val info = wm.connectionInfo ?: return WifiState(false, "", "")
-            @Suppress("DEPRECATION")
-            val raw = info.ssid ?: ""
-            val ssid = raw.trim('"')
-            val bssid = info.bssid ?: ""
-            val ok = ssid.isNotEmpty() && ssid != "<unknown ssid>" && ssid != "0x" &&
-                bssid.isNotEmpty() && bssid != "02:00:00:00:00:00"
-            if (!ok) return WifiState(false, "", "")
-            return WifiState(true, ssid, bssid)
+            val info = wm?.connectionInfo
+            if (info != null) {
+                @Suppress("DEPRECATION")
+                val s = (info.ssid ?: "").trim('"')
+                @Suppress("DEPRECATION")
+                val b = info.bssid ?: ""
+                if (readable(s, b)) {
+                    ssid = s
+                    bssid = b
+                }
+            }
         } catch (e: Exception) {
-            return WifiState(false, "", "")
         }
+
+        // الطريقة الحديثة (أندرويد 10+): NetworkCapabilities.transportInfo
+        if (!readable(ssid, bssid) && Build.VERSION.SDK_INT >= 29) {
+            try {
+                val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val net = cm?.activeNetwork
+                val caps = if (cm != null && net != null) cm.getNetworkCapabilities(net) else null
+                val ti = caps?.transportInfo
+                if (ti is WifiInfo) {
+                    val s = (ti.ssid ?: "").trim('"')
+                    val b = ti.bssid ?: ""
+                    if (readable(s, b)) {
+                        ssid = s
+                        bssid = b
+                    }
+                }
+            } catch (e: Exception) {
+            }
+        }
+
+        val known = readable(ssid, bssid)
+        return WifiState(
+            connected = connected,
+            nameKnown = known,
+            ssid = if (known) ssid else "",
+            bssid = if (known) bssid else ""
+        )
     }
 
     /** إجمالي بايتات الواي فاي للجهاز من بداية الشهر لحد دلوقتي، أو -1 لو مفيش إذن. */
@@ -357,6 +456,9 @@ object QuotaCore {
             "ssid" to w.ssid,
             "bssid" to w.bssid,
             "wifiConnected" to w.connected,
+            "nameKnown" to w.nameKnown,
+            "locationEnabled" to locationServicesOn(c),
+            "nearbyGranted" to hasNearbyWifi(c),
             "isHome" to isHome(c, w.ssid, w.bssid),
             "networks" to nets,
             "now" to nowMs

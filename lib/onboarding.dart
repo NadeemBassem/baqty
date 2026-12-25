@@ -180,6 +180,23 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Widget _setupPage() {
     final bool haveNet = _s.networks.isNotEmpty;
+    final bool canAdd = _s.wifiConnected && _s.nameKnown;
+
+    String status;
+    if (!_s.wifiConnected) {
+      status = 'مش متصل بأي واي فاي دلوقتي';
+    } else if (_s.nameKnown) {
+      status = _s.ssid;
+    } else if (!_s.locationGranted) {
+      status = 'متصل بالواي فاي — محتاجين إذن الموقع عشان نقرا اسم الشبكة';
+    } else if (!_s.locationEnabled) {
+      status = 'متصل بالواي فاي — خدمات الموقع مقفولة';
+    } else if (!_s.nearbyGranted) {
+      status = 'متصل بالواي فاي — محتاجين إذن الأجهزة القريبة';
+    } else {
+      status = 'متصل بالواي فاي — مش قادرين نقرا اسم الشبكة';
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
       child: Column(
@@ -211,14 +228,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _s.wifiConnected ? _s.ssid : 'مش متصل بأي واي فاي دلوقتي',
+                        status,
                         style: const TextStyle(
-                            color: kText, fontSize: 16, fontWeight: FontWeight.w700),
+                            color: kText, fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
                 ),
-                if (_s.wifiConnected) ...<Widget>[
+                if (canAdd) ...<Widget>[
                   const SizedBox(height: 6),
                   Text('عنوان الراوتر: ${_s.bssid}',
                       style: const TextStyle(color: kMuted, fontSize: 12)),
@@ -234,15 +251,29 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         style: TextStyle(fontWeight: FontWeight.w700)),
                   ),
                 ],
-                if (!_s.locationGranted) ...<Widget>[
-                  const SizedBox(height: 12),
+                if (_s.wifiConnected && !_s.nameKnown) ...<Widget>[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'أندرويد مش بيدّي اسم شبكة الواي فاي لأي تطبيق من غير إذن الموقع، '
+                    'ومحتاج كمان خدمات الموقع مفتوحة. الإذن ده مش لمعرفة مكانك.',
+                    style: TextStyle(color: kMuted, fontSize: 12, height: 1.6),
+                  ),
+                  const SizedBox(height: 10),
+                  if (!_s.locationGranted || !_s.nearbyGranted)
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: kLime, foregroundColor: Colors.black),
+                      onPressed: _askPermissions,
+                      child: const Text('اسمح بالإذن'),
+                    ),
+                  const SizedBox(height: 8),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: kLime,
-                      side: const BorderSide(color: kLime),
-                    ),
-                    onPressed: _askPermissions,
-                    child: const Text('اسمح بإذن الموقع عشان نعرف اسم الشبكة'),
+                        foregroundColor: kLime, side: const BorderSide(color: kLime)),
+                    onPressed: () async {
+                      await Baqty.openLocationSettings();
+                    },
+                    child: const Text('افتح خدمات الموقع'),
                   ),
                 ],
               ],
