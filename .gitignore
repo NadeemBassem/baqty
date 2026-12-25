@@ -1,0 +1,17 @@
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/.gradle/
+android/local.properties
+android/app/signing.properties
+android/app/*.p12
+android/app/*.jks
+android/app/*.keystore
+android/.kotlin/
+.idea/
+*.iml
+*.log

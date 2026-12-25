@@ -1,0 +1,619 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'api.dart';
+import 'dialogs.dart';
+import 'format.dart';
+import 'onboarding.dart';
+import 'theme.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  QuotaState _s = QuotaState.empty;
+  bool _loaded = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final QuotaState s = await Baqty.state();
+    if (!mounted) return;
+    setState(() {
+      _s = s;
+      _loaded = true;
+    });
+  }
+
+  void _say(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _editQuota() async {
+    final int? bytes = await showQuotaDialog(context, _s.quotaBytes);
+    if (bytes == null) return;
+    await Baqty.setQuota(bytes);
+    await _refresh();
+    _say('اتحفظت الباقة');
+  }
+
+  Future<void> _addCurrent() async {
+    if (!_s.wifiConnected) {
+      _say('اتصل بشبكة البيت الأول');
+      return;
+    }
+    await Baqty.addNetwork(_s.ssid, _s.bssid);
+    await _refresh();
+    _say('ضفنا ${_s.ssid} كشبكة البيت');
+  }
+
+  Future<void> _addManual() async {
+    final HomeNetwork? net = await showManualNetworkDialog(context);
+    if (net == null) return;
+    await Baqty.addNetwork(net.ssid, net.bssid);
+    await _refresh();
+    _say('ضفنا ${net.ssid}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(
+        title: const Text('باقتي',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20)),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'الإعدادات',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+              );
+              _refresh();
+            },
+            icon: const Icon(Icons.settings_outlined, color: kMuted),
+          ),
+        ],
+      ),
+      body: !_loaded
+          ? const Center(child: CircularProgressIndicator(color: kLime))
+          : RefreshIndicator(
+              onRefresh: _refresh,
+              color: kLime,
+              backgroundColor: kSurface,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                children: <Widget>[
+                  if (!_s.usageAccess) _usageAccessCard(),
+                  if (!_s.locationGranted) _locationCard(),
+                  if (_s.exceeded) _exceededCard(),
+                  _usageCard(),
+                  const SizedBox(height: 12),
+                  _statusCard(),
+                  const SizedBox(height: 12),
+                  _networksCard(),
+                  const SizedBox(height: 12),
+                  const LimitsCard(),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _box({required Widget child, Color? color, Color? border}) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color ?? kSurface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border ?? kSurface2),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _usageAccessCard() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _box(
+        border: kWarn,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text('محتاجين إذن «الوصول للاستخدام»',
+                style: TextStyle(
+                    color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            const Text(
+              'ده الإذن الوحيد اللي منه بنقرا استهلاك النت من عدادات أندرويد. '
+              'من غير كده التطبيق مش هيقدر يعدّ.',
+              style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: kLime, foregroundColor: Colors.black),
+              onPressed: () async {
+                await Baqty.openUsageAccess();
+              },
+              child: const Text('افتح الإعدادات وفعّله'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _locationCard() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _box(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text('محتاجين إذن الموقع',
+                style: TextStyle(
+                    color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            const Text(
+              'أندرويد بيطلب إذن الموقع لأي تطبيق عايز يعرف اسم شبكة الواي فاي. '
+              'إحنا مش بنستخدم موقعك في أي حاجة تانية.',
+              style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: kLime, side: const BorderSide(color: kLime)),
+              onPressed: () async {
+                await Baqty.requestPermissions();
+                await _refresh();
+              },
+              child: const Text('اسمح'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _exceededCard() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _box(
+        color: const Color(0xFF2A1512),
+        border: kWarn,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: const <Widget>[
+                Icon(Icons.warning_amber_rounded, color: kWarn),
+                SizedBox(width: 8),
+                Text('خلصت الباقة',
+                    style: TextStyle(
+                        color: kWarn, fontSize: 17, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'الباقة الشهرية خلصت. التطبيق مش بيقفل الواي فاي لوحده، '
+              'بس بيوديك على المفتاح على طول.',
+              style: TextStyle(color: kText, fontSize: 13, height: 1.6),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: kWarn, foregroundColor: Colors.black),
+              onPressed: () async {
+                await Baqty.openWifiSettings();
+              },
+              icon: const Icon(Icons.wifi_off),
+              label: const Text('افصل الواي فاي',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _usageCard() {
+    final double pct = _s.hasQuota ? (_s.usedBytes / _s.quotaBytes) * 100 : 0.0;
+    final Color main = _s.exceeded ? kWarn : kLime;
+    final DateTime now = _s.nowMillis > 0
+        ? DateTime.fromMillisecondsSinceEpoch(_s.nowMillis)
+        : DateTime.now();
+    return _box(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text('باقة ${monthNameAr(now.month)}',
+                  style: const TextStyle(
+                      color: kMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              TextButton(
+                onPressed: _editQuota,
+                child: const Text('تعديل الباقة',
+                    style: TextStyle(color: kLime, fontSize: 13)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Center(
+            child: SizedBox(
+              width: 186,
+              height: 186,
+              child: Stack(
+                alignment: Alignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: 186,
+                    height: 186,
+                    child: CircularProgressIndicator(
+                      value: _s.hasQuota ? _s.ratio : 0.0,
+                      strokeWidth: 14,
+                      backgroundColor: kSurface2,
+                      valueColor: AlwaysStoppedAnimation<Color>(main),
+                    ),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _s.hasQuota ? '${pct.toStringAsFixed(0)}%' : '—',
+                        style: TextStyle(
+                            fontSize: 42,
+                            fontWeight: FontWeight.w800,
+                            color: main),
+                      ),
+                      Text(
+                        _s.hasQuota ? 'من الباقة' : 'مفيش باقة محددة',
+                        style: const TextStyle(color: kMuted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _stat('استهلكت', fmtBytes(_s.usedBytes), kText),
+              ),
+              Container(width: 1, height: 38, color: kSurface2),
+              Expanded(
+                child: _stat('فاضل', _s.hasQuota ? fmtBytes(_s.remainingBytes) : '—', kLime),
+              ),
+              Container(width: 1, height: 38, color: kSurface2),
+              Expanded(
+                child: _stat('باقي في الشهر', '${daysLeftInMonth(_s.nowMillis)} يوم', kText),
+              ),
+            ],
+          ),
+          if (!_s.hasQuota) ...<Widget>[
+            const SizedBox(height: 14),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: kLime,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              onPressed: _editQuota,
+              child: const Text('حدد باقة الشهر',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String label, String value, Color color) {
+    return Column(
+      children: <Widget>[
+        Text(label, style: const TextStyle(color: kMuted, fontSize: 12)),
+        const SizedBox(height: 4),
+        Text(value,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                color: color, fontSize: 14, fontWeight: FontWeight.w700)),
+      ],
+    );
+  }
+
+  Widget _statusCard() {
+    final bool countingNow = _s.isHome && _s.counting && _s.usageAccess;
+    return _box(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                _s.isHome ? Icons.wifi : Icons.wifi_off,
+                color: _s.isHome ? kLime : kMuted,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _s.wifiConnected
+                      ? (_s.isHome ? 'على شبكة البيت: ${_s.ssid}' : 'متصل بـ ${_s.ssid} (مش شبكة البيت)')
+                      : 'مش متصل بأي واي فاي',
+                  style: const TextStyle(color: kText, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: countingNow ? kLime : kMuted,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  !_s.counting
+                      ? 'العدّ متوقف من الإعدادات'
+                      : (countingNow ? 'بيعدّ دلوقتي' : 'العدّ واقف لحد ما ترجع شبكة البيت'),
+                  style: const TextStyle(color: kMuted, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+          if (_s.isHome) ...<Widget>[
+            const SizedBox(height: 6),
+            Text('عنوان الراوتر: ${_s.bssid}',
+                style: const TextStyle(color: kMuted, fontSize: 11)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _networksCard() {
+    return _box(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text('شبكات البيت',
+              style: TextStyle(
+                  color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text(
+            'لو الراوتر بيطلع شبكة 2.4 وشبكة 5، ضيفهم الاتنين وهيتحسبوا كأنهم مكان واحد.',
+            style: TextStyle(color: kMuted, fontSize: 12, height: 1.6),
+          ),
+          const SizedBox(height: 12),
+          if (_s.networks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('لسه مفيش شبكة مضافة',
+                  style: TextStyle(color: kWarn, fontSize: 13)),
+            )
+          else
+            ..._s.networks.map((HomeNetwork n) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.wifi, color: kLime, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(n.label,
+                                style: const TextStyle(color: kText, fontSize: 14)),
+                            if (n.bssid.isNotEmpty)
+                              Text(n.bssid,
+                                  textDirection: TextDirection.ltr,
+                                  style: const TextStyle(color: kMuted, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'شيل',
+                        onPressed: () async {
+                          await Baqty.removeNetwork(n.ssid);
+                          await _refresh();
+                        },
+                        icon: const Icon(Icons.delete_outline, color: kMuted, size: 20),
+                      ),
+                    ],
+                  ),
+                )),
+          const SizedBox(height: 4),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: kLime,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+            onPressed: _addCurrent,
+            icon: const Icon(Icons.add),
+            label: Text(
+              _s.wifiConnected ? 'دي شبكة البيت (${_s.ssid})' : 'اتصل بالشبكة الأول',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: _addManual,
+            icon: const Icon(Icons.edit, size: 16, color: kMuted),
+            label: const Text('ضيف شبكة بإيدك (اسم + MAC)',
+                style: TextStyle(color: kMuted, fontSize: 13)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  QuotaState _s = QuotaState.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final QuotaState s = await Baqty.state();
+    if (mounted) setState(() => _s = s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(title: const Text('الإعدادات')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+                color: kSurface, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  title: const Text('الباقة الشهرية'),
+                  subtitle: Text(
+                    _s.hasQuota ? fmtGbShort(_s.quotaBytes) + ' جيجا' : 'مش محددة',
+                    style: const TextStyle(color: kMuted),
+                  ),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    final int? bytes = await showQuotaDialog(context, _s.quotaBytes);
+                    if (bytes == null) return;
+                    await Baqty.setQuota(bytes);
+                    await _load();
+                  },
+                ),
+                const Divider(height: 1, color: kSurface2),
+                SwitchListTile(
+                  value: _s.counting,
+                  onChanged: (bool v) async {
+                    await Baqty.setCounting(v);
+                    await _load();
+                  },
+                  title: const Text('عدّ الاستهلاك'),
+                  subtitle: const Text('بيشتغل في الخلفية بإشعار ثابت',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                ),
+                const Divider(height: 1, color: kSurface2),
+                ListTile(
+                  title: const Text('الوصول للاستخدام'),
+                  subtitle: Text(
+                    _s.usageAccess ? 'مفعّل' : 'مش مفعّل — من غيره مفيش عدّ',
+                    style: TextStyle(
+                        color: _s.usageAccess ? kMuted : kWarn, fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    await Baqty.openUsageAccess();
+                  },
+                ),
+                const Divider(height: 1, color: kSurface2),
+                ListTile(
+                  title: const Text('إعدادات التطبيق في النظام'),
+                  subtitle: const Text('إشعارات، بطارية، صلاحيات',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    await Baqty.openAppSettings();
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+                color: kSurface, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  title: const Text('إزاي التطبيق بيشتغل؟'),
+                  subtitle: const Text('نفس الشرح اللي في الأول',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_left, color: kMuted),
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => OnboardingPage(
+                          onFinish: () async {
+                            Navigator.of(context).pop();
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1, color: kSurface2),
+                ListTile(
+                  title: const Text('ابدأ الشهر من جديد'),
+                  subtitle: const Text('بيصفّر المستهلك من غير ما تغيّر الباقة',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: const Icon(Icons.refresh, color: kMuted),
+                  onTap: () async {
+                    await Baqty.resetMonth();
+                    await _load();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('اتصفّر العدّ')),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const LimitsCard(),
+        ],
+      ),
+    );
+  }
+}

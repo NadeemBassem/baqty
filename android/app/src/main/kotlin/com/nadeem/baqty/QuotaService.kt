@@ -1,0 +1,182 @@
+package com.nadeem.baqty
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+
+class QuotaService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var callback: ConnectivityManager.NetworkCallback? = null
+    private var lastHome = false
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            try {
+                step()
+            } catch (e: Exception) {
+            }
+            handler.postDelayed(this, INTERVAL_MS)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannels()
+        startForeground(NOTIF_ONGOING, buildOngoing(false))
+        registerNetwork()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        unregisterNetwork()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun step() {
+        val home = QuotaCore.tick(this)
+        lastHome = home
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ONGOING, buildOngoing(home))
+        val p = QuotaCore.prefs(this)
+        val quota = p.getLong(QuotaCore.KEY_QUOTA, 0L)
+        val used = p.getLong(QuotaCore.KEY_USED, 0L)
+        if (quota > 0 && used >= quota) {
+            val mk = QuotaCore.monthKey()
+            if (p.getString(QuotaCore.KEY_NOTIFIED, "") != mk) {
+                p.edit().putString(QuotaCore.KEY_NOTIFIED, mk).apply()
+                notifyExceeded()
+            }
+        }
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ongoing = NotificationChannel(
+            CH_ONGOING,
+            "عدّاد الباقة",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        ongoing.description = "إشعار ثابت بيوضح استهلاكك على شبكة البيت"
+        ongoing.setShowBadge(false)
+        nm.createNotificationChannel(ongoing)
+
+        val alert = NotificationChannel(
+            CH_ALERT,
+            "تحذير خلصت الباقة",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        alert.description = "تحذير لما الباقة الشهرية تخلص"
+        alert.enableVibration(true)
+        nm.createNotificationChannel(alert)
+    }
+
+    private fun openIntent(): PendingIntent {
+        val i = Intent(this, MainActivity::class.java)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(
+            this,
+            0,
+            i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildOngoing(home: Boolean): Notification {
+        val p = QuotaCore.prefs(this)
+        val used = p.getLong(QuotaCore.KEY_USED, 0L)
+        val quota = p.getLong(QuotaCore.KEY_QUOTA, 0L)
+        val text = when {
+            quota <= 0L -> "اختار باقة الشهر عشان نبدأ نعدّ"
+            used >= quota -> "خلصت الباقة. اضغط عشان تفصل الواي فاي"
+            home -> "بيعدّ دلوقتي: ${gb(used)} من ${gb(quota)} جيجا"
+            else -> "العدّ واقف لحد ما ترجع شبكة البيت"
+        }
+        return Notification.Builder(this, CH_ONGOING)
+            .setContentTitle("باقتي")
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent())
+            .build()
+    }
+
+    private fun notifyExceeded() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val n = Notification.Builder(this, CH_ALERT)
+            .setContentTitle("خلصت الباقة")
+            .setContentText("الباقة الشهرية خلصت. افتح باقتي وافصل الواي فاي.")
+            .setSmallIcon(R.drawable.ic_stat)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent())
+            .build()
+        nm.notify(NOTIF_ALERT, n)
+    }
+
+    private fun registerNetwork() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    poke()
+                }
+
+                override fun onLost(network: Network) {
+                    poke()
+                }
+            }
+            callback = cb
+            cm.registerNetworkCallback(req, cb)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unregisterNetwork() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            callback?.let { cm.unregisterNetworkCallback(it) }
+        } catch (e: Exception) {
+        }
+        callback = null
+    }
+
+    private fun poke() {
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+    }
+
+    private fun gb(bytes: Long): String {
+        val v = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        return String.format("%.2f", v)
+    }
+
+    companion object {
+        private const val CH_ONGOING = "baqty_count"
+        private const val CH_ALERT = "baqty_alert"
+        private const val NOTIF_ONGOING = 4101
+        private const val NOTIF_ALERT = 4102
+        private const val INTERVAL_MS = 20000L
+    }
+}

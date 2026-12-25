@@ -1,0 +1,140 @@
+import 'package:flutter/services.dart';
+
+int _asInt(dynamic v) => v is num ? v.toInt() : 0;
+bool _asBool(dynamic v) => v == true;
+String _asStr(dynamic v) => v is String ? v : '';
+
+class HomeNetwork {
+  const HomeNetwork({required this.ssid, required this.bssid});
+  final String ssid;
+  final String bssid;
+  String get label => ssid.isNotEmpty ? ssid : bssid;
+}
+
+class QuotaState {
+  const QuotaState({
+    required this.usedBytes,
+    required this.quotaBytes,
+    required this.counting,
+    required this.usageAccess,
+    required this.locationGranted,
+    required this.onboarded,
+    required this.ssid,
+    required this.bssid,
+    required this.wifiConnected,
+    required this.isHome,
+    required this.networks,
+    required this.nowMillis,
+  });
+
+  final int usedBytes;
+  final int quotaBytes;
+  final bool counting;
+  final bool usageAccess;
+  final bool locationGranted;
+  final bool onboarded;
+  final String ssid;
+  final String bssid;
+  final bool wifiConnected;
+  final bool isHome;
+  final List<HomeNetwork> networks;
+  final int nowMillis;
+
+  bool get hasQuota => quotaBytes > 0;
+  bool get exceeded => hasQuota && usedBytes >= quotaBytes;
+
+  int get remainingBytes {
+    final int r = quotaBytes - usedBytes;
+    return r < 0 ? 0 : r;
+  }
+
+  double get ratio {
+    if (!hasQuota) return 0;
+    final double r = usedBytes / quotaBytes;
+    if (r < 0) return 0.0;
+    if (r > 1) return 1.0;
+    return r;
+  }
+
+  static const QuotaState empty = QuotaState(
+    usedBytes: 0,
+    quotaBytes: 0,
+    counting: true,
+    usageAccess: false,
+    locationGranted: false,
+    onboarded: false,
+    ssid: '',
+    bssid: '',
+    wifiConnected: false,
+    isHome: false,
+    networks: <HomeNetwork>[],
+    nowMillis: 0,
+  );
+
+  factory QuotaState.fromMap(Map<dynamic, dynamic> m) {
+    final List<HomeNetwork> nets = <HomeNetwork>[];
+    final dynamic raw = m['networks'];
+    if (raw is List) {
+      for (final dynamic item in raw) {
+        if (item is Map) {
+          nets.add(HomeNetwork(ssid: _asStr(item['ssid']), bssid: _asStr(item['bssid'])));
+        }
+      }
+    }
+    return QuotaState(
+      usedBytes: _asInt(m['usedBytes']),
+      quotaBytes: _asInt(m['quotaBytes']),
+      counting: _asBool(m['counting']),
+      usageAccess: _asBool(m['usageAccess']),
+      locationGranted: _asBool(m['locationGranted']),
+      onboarded: _asBool(m['onboarded']),
+      ssid: _asStr(m['ssid']),
+      bssid: _asStr(m['bssid']),
+      wifiConnected: _asBool(m['wifiConnected']),
+      isHome: _asBool(m['isHome']),
+      networks: nets,
+      nowMillis: _asInt(m['now']),
+    );
+  }
+}
+
+class Baqty {
+  static const MethodChannel _ch = MethodChannel('baqty/native');
+
+  static Future<QuotaState> state() async {
+    try {
+      final dynamic res = await _ch.invokeMethod<dynamic>('state');
+      if (res is Map) return QuotaState.fromMap(res);
+    } catch (_) {}
+    return QuotaState.empty;
+  }
+
+  static Future<void> setQuota(int bytes) => _call('setQuota', <String, dynamic>{'bytes': bytes});
+  static Future<void> addNetwork(String ssid, String bssid) =>
+      _call('addNetwork', <String, dynamic>{'ssid': ssid, 'bssid': bssid});
+  static Future<void> removeNetwork(String ssid) =>
+      _call('removeNetwork', <String, dynamic>{'ssid': ssid});
+  static Future<void> setCounting(bool on) =>
+      _call('setCounting', <String, dynamic>{'on': on});
+  static Future<void> resetMonth() => _call('resetMonth', <String, dynamic>{});
+  static Future<void> openUsageAccess() => _call('openUsageAccess', <String, dynamic>{});
+  static Future<void> openWifiSettings() => _call('openWifi', <String, dynamic>{});
+  static Future<void> setOnboarded() => _call('setOnboarded', <String, dynamic>{});
+  static Future<void> openAppSettings() => _call('openAppSettings', <String, dynamic>{});
+
+  /// بيطلب إذن الموقع (لازم عشان نعرف اسم الشبكة) وإذن الإشعارات.
+  static Future<bool> requestPermissions() async {
+    try {
+      final dynamic r = await _ch.invokeMethod<dynamic>('requestPermissions');
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _call(String method, Map<String, dynamic> args) async {
+    try {
+      await _ch.invokeMethod<dynamic>(method, args);
+    } catch (_) {}
+  }
+}

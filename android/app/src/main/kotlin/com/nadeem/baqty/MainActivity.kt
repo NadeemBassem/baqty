@@ -1,0 +1,150 @@
+package com.nadeem.baqty
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private var pendingPermission: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (QuotaCore.prefs(this).getBoolean(QuotaCore.KEY_COUNTING, true)) {
+            QuotaCore.startService(this)
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "baqty/native")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "state" -> result.success(QuotaCore.stateMap(this))
+                    "setQuota" -> {
+                        val bytes = (call.argument<Number>("bytes") ?: 0).toLong()
+                        QuotaCore.setQuota(this, if (bytes < 0) 0 else bytes)
+                        result.success(true)
+                    }
+                    "addNetwork" -> {
+                        QuotaCore.addNetwork(
+                            this,
+                            call.argument<String>("ssid") ?: "",
+                            call.argument<String>("bssid") ?: ""
+                        )
+                        result.success(true)
+                    }
+                    "removeNetwork" -> {
+                        QuotaCore.removeNetwork(this, call.argument<String>("ssid") ?: "")
+                        result.success(true)
+                    }
+                    "setCounting" -> {
+                        QuotaCore.setCounting(this, call.argument<Boolean>("on") ?: true)
+                        result.success(true)
+                    }
+                    "resetMonth" -> {
+                        QuotaCore.resetMonth(this)
+                        result.success(true)
+                    }
+                    "setOnboarded" -> {
+                        QuotaCore.prefs(this).edit().putBoolean(QuotaCore.KEY_ONBOARDED, true).apply()
+                        result.success(true)
+                    }
+                    "openUsageAccess" -> {
+                        openUsageAccess()
+                        result.success(true)
+                    }
+                    "openWifi" -> {
+                        openWifi()
+                        result.success(true)
+                    }
+                    "openAppSettings" -> {
+                        openAppSettings()
+                        result.success(true)
+                    }
+                    "requestPermissions" -> askPermissions(result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun openUsageAccess() {
+        try {
+            val i = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun openWifi() {
+        try {
+            val i = if (Build.VERSION.SDK_INT >= 29) {
+                Intent(Settings.Panel.ACTION_WIFI)
+            } else {
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+            try {
+                val i = Intent(Settings.ACTION_WIFI_SETTINGS)
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(i)
+            } catch (e2: Exception) {
+            }
+        }
+    }
+
+    private fun openAppSettings() {
+        try {
+            val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            i.data = Uri.parse("package:$packageName")
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun askPermissions(result: MethodChannel.Result) {
+        val wanted = ArrayList<String>()
+        if (!QuotaCore.hasLocation(this)) wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (wanted.isEmpty()) {
+            result.success(true)
+            return
+        }
+        if (pendingPermission != null) {
+            result.success(false)
+            return
+        }
+        pendingPermission = result
+        requestPermissions(wanted.toTypedArray(), REQ_PERMS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_PERMS) return
+        val r = pendingPermission
+        pendingPermission = null
+        r?.success(QuotaCore.hasLocation(this))
+    }
+
+    companion object {
+        private const val REQ_PERMS = 7101
+    }
+}

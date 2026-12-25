@@ -1,0 +1,270 @@
+package com.nadeem.baqty
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.app.usage.NetworkStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Process
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+
+data class WifiState(val connected: Boolean, val ssid: String, val bssid: String)
+
+object QuotaCore {
+    const val PREFS = "baqty"
+    const val KEY_QUOTA = "quota_bytes"
+    const val KEY_USED = "used_bytes"
+    const val KEY_MONTH = "month_key"
+    const val KEY_LAST = "last_cum"
+    const val KEY_COUNTING = "counting"
+    const val KEY_NETS = "networks"
+    const val KEY_NOTIFIED = "notified_month"
+    const val KEY_ONBOARDED = "onboarded"
+
+    fun prefs(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun monthKey(now: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        return if (m < 10) "$y-0$m" else "$y-$m"
+    }
+
+    fun monthStart(now: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    fun ensureMonth(c: Context) {
+        val p = prefs(c)
+        val k = monthKey()
+        if (p.getString(KEY_MONTH, "") != k) {
+            p.edit()
+                .putString(KEY_MONTH, k)
+                .putLong(KEY_USED, 0L)
+                .putLong(KEY_LAST, -1L)
+                .putString(KEY_NOTIFIED, "")
+                .apply()
+        }
+    }
+
+    fun hasUsageAccess(c: Context): Boolean {
+        return try {
+            val appOps = c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val uid = Process.myUid()
+            val mode: Int = if (Build.VERSION.SDK_INT >= 29) {
+                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun hasLocation(c: Context): Boolean {
+        return try {
+            c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun wifiInfo(c: Context): WifiState {
+        try {
+            val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return WifiState(false, "", "")
+            if (!wm.isWifiEnabled) return WifiState(false, "", "")
+            @Suppress("DEPRECATION")
+            val info = wm.connectionInfo ?: return WifiState(false, "", "")
+            @Suppress("DEPRECATION")
+            val raw = info.ssid ?: ""
+            val ssid = raw.trim('"')
+            val bssid = info.bssid ?: ""
+            val ok = ssid.isNotEmpty() && ssid != "<unknown ssid>" && ssid != "0x" &&
+                bssid.isNotEmpty() && bssid != "02:00:00:00:00:00"
+            if (!ok) return WifiState(false, "", "")
+            return WifiState(true, ssid, bssid)
+        } catch (e: Exception) {
+            return WifiState(false, "", "")
+        }
+    }
+
+    /** إجمالي بايتات الواي فاي للجهاز من بداية الشهر لحد دلوقتي، أو -1 لو مفيش إذن. */
+    fun wifiBytesSince(c: Context, start: Long): Long {
+        if (!hasUsageAccess(c)) return -1L
+        return try {
+            val nsm = c.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return -1L
+            val end = System.currentTimeMillis()
+            if (end <= start) return 0L
+            val total = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, start, end)
+            if (total < 0L) 0L else total
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    fun networksArray(c: Context): JSONArray {
+        return try {
+            JSONArray(prefs(c).getString(KEY_NETS, "[]"))
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    fun addNetwork(c: Context, ssidIn: String, bssidIn: String) {
+        val ssid = ssidIn.trim()
+        val bssid = bssidIn.trim().uppercase()
+        if (ssid.isEmpty() && bssid.isEmpty()) return
+        val arr = networksArray(c)
+        val out = JSONArray()
+        var replaced = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val s = o.optString("ssid", "")
+            if (!replaced && ssid.isNotEmpty() && s.equals(ssid, ignoreCase = true)) {
+                val n = JSONObject()
+                n.put("ssid", ssid)
+                n.put("bssid", bssid)
+                out.put(n)
+                replaced = true
+            } else {
+                out.put(o)
+            }
+        }
+        if (!replaced) {
+            val n = JSONObject()
+            n.put("ssid", ssid)
+            n.put("bssid", bssid)
+            out.put(n)
+        }
+        prefs(c).edit().putString(KEY_NETS, out.toString()).apply()
+    }
+
+    fun removeNetwork(c: Context, ssidIn: String) {
+        val ssid = ssidIn.trim()
+        val arr = networksArray(c)
+        val out = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("ssid", "").equals(ssid, ignoreCase = true)) continue
+            out.put(o)
+        }
+        prefs(c).edit().putString(KEY_NETS, out.toString()).apply()
+    }
+
+    fun isHome(c: Context, ssid: String, bssid: String): Boolean {
+        if (ssid.isEmpty() && bssid.isEmpty()) return false
+        val arr = networksArray(c)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val s = o.optString("ssid", "")
+            val b = o.optString("bssid", "")
+            if (ssid.isNotEmpty() && s.isNotEmpty() && s.equals(ssid, ignoreCase = true)) return true
+            if (bssid.isNotEmpty() && b.isNotEmpty() && b.equals(bssid, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    /** نبضة العدّ. بترجع true لو التليفون دلوقتي على شبكة البيت. */
+    fun tick(c: Context): Boolean {
+        ensureMonth(c)
+        val p = prefs(c)
+        val w = wifiInfo(c)
+        val home = isHome(c, w.ssid, w.bssid)
+        if (!p.getBoolean(KEY_COUNTING, true)) {
+            p.edit().putLong(KEY_LAST, -1L).apply()
+            return home
+        }
+        val cum = wifiBytesSince(c, monthStart())
+        if (cum < 0L) return home
+        if (home) {
+            val last = p.getLong(KEY_LAST, -1L)
+            var used = p.getLong(KEY_USED, 0L)
+            if (last in 0..cum) used += (cum - last)
+            p.edit().putLong(KEY_USED, used).putLong(KEY_LAST, cum).apply()
+        } else {
+            p.edit().putLong(KEY_LAST, -1L).apply()
+        }
+        return home
+    }
+
+    fun setQuota(c: Context, bytes: Long) {
+        prefs(c).edit().putLong(KEY_QUOTA, bytes).apply()
+    }
+
+    fun setCounting(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean(KEY_COUNTING, on).putLong(KEY_LAST, -1L).apply()
+        if (on) startService(c) else stopService(c)
+    }
+
+    fun resetMonth(c: Context) {
+        val p = prefs(c)
+        p.edit()
+            .putLong(KEY_USED, 0L)
+            .putLong(KEY_LAST, -1L)
+            .putString(KEY_MONTH, monthKey())
+            .putString(KEY_NOTIFIED, "")
+            .apply()
+    }
+
+    fun startService(c: Context) {
+        try {
+            val i = Intent(c, QuotaService::class.java)
+            c.startForegroundService(i)
+        } catch (e: Exception) {
+        }
+    }
+
+    fun stopService(c: Context) {
+        try {
+            c.stopService(Intent(c, QuotaService::class.java))
+        } catch (e: Exception) {
+        }
+    }
+
+    fun stateMap(c: Context): Map<String, Any?> {
+        ensureMonth(c)
+        val p = prefs(c)
+        val w = wifiInfo(c)
+        val nets = ArrayList<Map<String, String>>()
+        val arr = networksArray(c)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            nets.add(mapOf("ssid" to o.optString("ssid", ""), "bssid" to o.optString("bssid", "")))
+        }
+        return mapOf(
+            "usedBytes" to p.getLong(KEY_USED, 0L),
+            "quotaBytes" to p.getLong(KEY_QUOTA, 0L),
+            "counting" to p.getBoolean(KEY_COUNTING, true),
+            "usageAccess" to hasUsageAccess(c),
+            "locationGranted" to hasLocation(c),
+            "onboarded" to p.getBoolean(KEY_ONBOARDED, false),
+            "ssid" to w.ssid,
+            "bssid" to w.bssid,
+            "wifiConnected" to w.connected,
+            "isHome" to isHome(c, w.ssid, w.bssid),
+            "networks" to nets,
+            "now" to System.currentTimeMillis()
+        )
+    }
+}
