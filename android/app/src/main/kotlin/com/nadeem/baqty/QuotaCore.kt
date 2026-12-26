@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.location.LocationManager
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -51,6 +52,21 @@ object QuotaCore {
     const val KEY_ROUTER_PORT = "router_port"
     const val KEY_ROUTER_MODEL = "router_model"
 
+    // مصدر القراية الحالي: عدادات النظام (ns)، عدادات واجهة الواي فاي في النظام (sys)،
+    // أو إجمالي الجهاز من TrafficStats (tr) كآخر حل.
+    const val KEY_SRC = "src"
+    const val KEY_LAST_SYS = "last_sys"
+    const val KEY_LAST_TR = "last_tr"
+    const val KEY_SRC_SINCE = "src_since"
+    const val KEY_LAST_POS = "last_pos"
+    // عدد مرات تغيّر شبكة الواي فاي (من الـ callback) — بنعرف بيه إذا كان العدّ اتقطع.
+    const val KEY_NET_EV = "net_ev"
+    const val KEY_LAST_EV = "last_ev"
+    // اتأكدنا إن الشبكة الحالية هي شبكة البيت في الجلسة دي.
+    const val KEY_HOME_SESSION = "home_session"
+    // آخر نبضة من الخدمة نفسها — للتشخيص: هل الخدمة شغالة ولا واقفة؟
+    const val KEY_SVC_AT = "svc_at"
+
     // آخر قراية وصلت من NetworkCallback مسجّل بـ FLAG_INCLUDE_LOCATION_INFO
     @Volatile var cbSsid: String = ""
     @Volatile var cbBssid: String = ""
@@ -86,8 +102,14 @@ object QuotaCore {
     const val KEY_MANUAL_AT = "manual_start_at"
     const val KEY_MANUAL_REMAIN = "manual_remain"
 
-    /** لو الخدمة اتأخرت أكتر من كده (النظام وقّفها) بنبدأ عدّ جديد بدل ما نحسب فترة مش متأكدين منها. */
-    private const val MAX_GAP_MS = 10 * 60 * 1000L
+    /**
+     * أقصى فترة بين قرايتين بنحسبها. طول ما مفيش تغيّر في شبكة الواي فاي بينهم،
+     * الفرق بيتحسب كله — حتى لو النظام جمّد الخدمة ساعات (Doze / ColorOS).
+     */
+    private const val MAX_GAP_MS = 12 * 60 * 60 * 1000L
+
+    /** لو المصدر الحالي مش بيرجّع أي زيادة للمدة دي، بنجرّب المصدر اللي بعده. */
+    private const val STUCK_MS = 6 * 60 * 1000L
 
     fun prefs(c: Context): SharedPreferences =
         c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -244,6 +266,11 @@ object QuotaCore {
                 .putString(KEY_MONTH, monthKey())
                 .putLong(KEY_USED, 0L)
                 .putLong(KEY_LAST, -1L)
+                .putLong(KEY_LAST_SYS, -1L)
+                .putLong(KEY_LAST_TR, -1L)
+                .putLong(KEY_LAST_POS, 0L)
+                .putLong(KEY_SRC_SINCE, 0L)
+                .putString(KEY_SRC, "")
                 .putBoolean(KEY_MANUAL, false)
                 .putLong(KEY_MANUAL_REMAIN, -1L)
                 .putString(KEY_NOTIFIED, "")
@@ -720,12 +747,31 @@ object QuotaCore {
         return h.isNotEmpty()
     }
 
-    /** مطابقة من الكاش بس (من غير أي شبكة، فمش بتوقف خيط الواجهة). */
+    /**
+     * مطابقة الراوتر من غير شبكة (فمش بتوقف خيط الواجهة).
+     *
+     * الفحص بيحصل في الخلفية كل شوية، وبين فحص وفحص بنعتمد على آخر تأكيد في نفس
+     * جلسة الواي فاي — عشان العدّ ميقفش لمجرد إن آخر فحص بقاله أكتر من ١٠ دقايق
+     * (ده اللي كان بيخلي العدّاد يفضل صفر وهو على شبكة البيت).
+     */
     fun routerCachedMatch(c: Context): Boolean {
-        val saved = prefs(c).getString(KEY_ROUTER_HASH, "") ?: ""
+        val p = prefs(c)
+        val saved = p.getString(KEY_ROUTER_HASH, "") ?: ""
         if (saved.isEmpty()) return false
-        if (!probeOk || probeHash != saved) return false
-        return (System.currentTimeMillis() - probeAt) < 600_000L
+        val fresh = probeAt > 0L && (System.currentTimeMillis() - probeAt) < 600_000L
+        if (fresh) {
+            if (probeOk && probeHash == saved) {
+                if (!p.getBoolean(KEY_HOME_SESSION, false)) {
+                    p.edit().putBoolean(KEY_HOME_SESSION, true).apply()
+                }
+                return true
+            }
+            // فحص جديد برد ببصمة تانية: مش راوتر البيت.
+            p.edit().putBoolean(KEY_HOME_SESSION, false).apply()
+            return false
+        }
+        // مفيش فحص جديد (أو الفحص نفسه فشل): بنكمل على آخر تأكيد في الجلسة دي.
+        return p.getBoolean(KEY_HOME_SESSION, false)
     }
 
     /** مطابقة حقيقية بفحص الراوتر (بتعمل شبكة، تُنادى من خيط الخلفية بس). */
@@ -874,60 +920,179 @@ object QuotaCore {
         return false
     }
 
+    // ===== مصادر القراية =====
+
+    /** مفتاح آخر قراية مخزّنة لكل مصدر. */
+    private fun lastKey(src: String): String = when (src) {
+        "sys" -> KEY_LAST_SYS
+        "tr" -> KEY_LAST_TR
+        else -> KEY_LAST
+    }
+
+    /** المصدر الشغال دلوقتي. الافتراضي عدادات النظام (أدق حاجة: واي فاي بس). */
+    fun source(c: Context): String {
+        val v = prefs(c).getString(KEY_SRC, "") ?: ""
+        return if (v == "sys" || v == "tr") v else "ns"
+    }
+
+    private fun nextSource(src: String): String? = when (src) {
+        "ns" -> "sys"
+        "sys" -> "tr"
+        else -> null
+    }
+
+    /**
+     * عدادات الواي فاي من النظام نفسه (/sys/class/net) — واي فاي بس، من غير أي إذن.
+     * بترجع -1 لو مفيش واجهة مقروءة (SELinux بيمنعها على بعض الأجهزة).
+     */
+    private fun sysfsReading(): Long {
+        var total = -1L
+        for (n in arrayOf("wlan0", "wlan1", "wlan2", "wifi0")) {
+            val rx = readCounter("/sys/class/net/" + n + "/statistics/rx_bytes")
+            val tx = readCounter("/sys/class/net/" + n + "/statistics/tx_bytes")
+            if (rx >= 0L && tx >= 0L) {
+                total = (if (total < 0L) 0L else total) + rx + tx
+            }
+        }
+        return total
+    }
+
+    private fun readCounter(path: String): Long {
+        return try {
+            val f = java.io.File(path)
+            if (!f.exists()) return -1L
+            f.readText().trim().toLongOrNull() ?: -1L
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    /**
+     * إجمالي ترافيك الجهاز من عدادات أندرويد (من غير أي إذن). آخر حل: بيشمل
+     * الموبايل داتا كمان، فبنستخدمه بس لو عدادات الواي فاي نفسها مش راجعة أرقام.
+     */
+    private fun trafficReading(): Long {
+        return try {
+            val rx = TrafficStats.getTotalRxBytes()
+            val tx = TrafficStats.getTotalTxBytes()
+            if (rx < 0L || tx < 0L) -1L else rx + tx
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    /** بيقفل نقطة البداية (مش على شبكة البيت / العدّ متوقف) — مفيش بايت بيتحسب. */
+    private fun park(p: SharedPreferences, now: Long, ev: Long) {
+        p.edit()
+            .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_SYS, -1L)
+            .putLong(KEY_LAST_TR, -1L)
+            .putLong(KEY_LAST_AT, now)
+            .putLong(KEY_LAST_EV, ev)
+            .putLong(KEY_LAST_DELTA, 0L)
+            .apply()
+    }
+
+    /** الخدمة بتناديها كل ما شبكة الواي فاي تتغيّر (وصل/فصل/شبكة جديدة). */
+    fun noteNetworkEvent(c: Context) {
+        val p = prefs(c)
+        p.edit()
+            .putLong(KEY_NET_EV, p.getLong(KEY_NET_EV, 0L) + 1L)
+            .putBoolean(KEY_HOME_SESSION, false)
+            .apply()
+    }
+
     /**
      * نبضة العدّ. بترجع true لو التليفون دلوقتي على شبكة البيت.
      *
-     * الفكرة: بنقرا عدّاد الواي فاي التراكمي للجهاز من أول الشهر، وبنحسب الفرق بين
-     * القراية دي والقراية اللي قبلها — بس لو التليفون كان على شبكة البيت في القرايتين.
+     * الفكرة: بنقرا عدّاد الواي فاي التراكمي، وبنحسب الفرق بين القراية دي واللي
+     * قبلها — بس لو التليفون كان على شبكة البيت في القرايتين ومفيش تغيّر شبكة بينهم.
      * أول ما يفصل (أو يروح شبكة تانية أو داتا) بنرمي نقطة البداية، فأي بايتات على
-     * شبكة تانية أو على الموبايل داتا مبتتحسبش أبدا. ولما يرجع لشبكة البيت بنبدأ
-     * نقطة جديدة من غير ما نضيف حاجة، فمفيش عدّ مزدوج ولا فترة مش محسوبة.
+     * شبكة تانية أو على الموبايل داتا مبتتحسبش أبدا.
+     *
+     * المصدر الأساسي عدادات أندرويد للواي فاي. لو مصدر مش بيرجّع أي زيادة ٦ دقايق
+     * وهو في البيت، بنجرّب اللي بعده (عدادات النظام، وبعدها إجمالي الجهاز) عشان
+     * العدّ يتحرك على أي تليفون، مش يفضل صفر.
      */
+    @Synchronized
     fun tick(c: Context): Boolean {
         ensureCycle(c)
         val p = prefs(c)
         val now = System.currentTimeMillis()
-        // كل نداء = نبضة، بنعدها عشان نعرف من التشخيص إذا كان العدّ شغال أصلاً.
         p.edit()
             .putLong(KEY_TICKS, p.getLong(KEY_TICKS, 0L) + 1L)
             .putLong(KEY_TICK_AT, now)
             .apply()
+
         val w = wifiInfo(c)
         val home = isHomeNow(c, w, false)
+        val ev = p.getLong(KEY_NET_EV, 0L)
 
-        if (!p.getBoolean(KEY_COUNTING, true)) {
-            p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
+        if (!p.getBoolean(KEY_COUNTING, true) || !home) {
+            if (!w.connected) p.edit().putBoolean(KEY_HOME_SESSION, false).apply()
+            park(p, now, ev)
             return home
         }
 
-        val cum = wifiBytesSince(c, cycleStart(c))
-        if (cum < 0L) {
-            p.edit().putLong(KEY_LAST_AT, now).apply()
-            return home
+        // بنقرا التلات مصادر كل نبضة (رخيصة)، عشان نقدر نقارنهم ونحوّل
+        // على اللي بيرجّع أرقام فعلًا.
+        val ns = wifiBytesSince(c, cycleStart(c))
+        val sys = sysfsReading()
+        val tr = trafficReading()
+        val src = source(c)
+        val cur = valueOf(src, ns, sys, tr)
+        val last = p.getLong(lastKey(src), -1L)
+        val lastAt = p.getLong(KEY_LAST_AT, 0L)
+        val evThen = p.getLong(KEY_LAST_EV, -1L)
+        val sameSession = lastAt > 0L && evThen == ev && (now - lastAt) <= MAX_GAP_MS
+
+        var used = p.getLong(KEY_USED, 0L)
+        var delta = 0L
+        if (sameSession && cur >= 0L && last >= 0L && cur >= last) delta = cur - last
+        if (delta > 0L) {
+            used += delta
+            addDaily(c, delta, now)
         }
 
-        if (home) {
-            val last = p.getLong(KEY_LAST, -1L)
-            val lastAt = p.getLong(KEY_LAST_AT, 0L)
-            val fresh = lastAt > 0L && (now - lastAt) <= MAX_GAP_MS
-            var used = p.getLong(KEY_USED, 0L)
-            var delta = 0L
-            if (fresh && last in 0..cum) delta = cum - last
-            if (delta > 0L) {
-                used += delta
-                addDaily(c, delta, now)
+        // المصدر الحالي مش بيرجّع أي زيادة؟ نشوف اللي بعده بيرجّع أرقام ولا لأ.
+        var newSrc = src
+        val sinceStored = p.getLong(KEY_SRC_SINCE, 0L)
+        val srcSince = if (sinceStored > 0L) sinceStored else now
+        val lastPos = p.getLong(KEY_LAST_POS, 0L)
+        val base = if (lastPos > srcSince) lastPos else srcSince
+        val stuck = cur < 0L || (delta <= 0L && (now - base) >= STUCK_MS)
+        if (stuck) {
+            val alt = nextSource(src)
+            if (alt != null) {
+                val altCur = valueOf(alt, ns, sys, tr)
+                val altLast = p.getLong(lastKey(alt), -1L)
+                val grew = altCur >= 0L && altLast >= 0L && altCur > altLast
+                if (cur < 0L || grew) newSrc = alt
             }
-            p.edit()
-                .putLong(KEY_USED, used)
-                .putLong(KEY_LAST, cum)
-                .putLong(KEY_LAST_AT, now)
-                .putLong(KEY_LAST_DELTA, delta)
-                .apply()
-        } else {
-            // مش على شبكة البيت: بنصفّر نقطة البداية، فمفيش أي بايت من بره هيتحسب.
-            p.edit().putLong(KEY_LAST, -1L).putLong(KEY_LAST_AT, now).apply()
         }
-        return home
+
+        val e = p.edit()
+            .putLong(KEY_USED, used)
+            .putLong(KEY_LAST, ns)
+            .putLong(KEY_LAST_SYS, sys)
+            .putLong(KEY_LAST_TR, tr)
+            .putLong(KEY_LAST_AT, now)
+            .putLong(KEY_LAST_EV, ev)
+            .putLong(KEY_LAST_DELTA, delta)
+            .putLong(KEY_SRC_SINCE, srcSince)
+        if (newSrc != src) {
+            e.putString(KEY_SRC, newSrc)
+                .putLong(KEY_SRC_SINCE, now)
+        }
+        if (delta > 0L) e.putLong(KEY_LAST_POS, now)
+        e.apply()
+        return true
+    }
+
+    private fun valueOf(src: String, ns: Long, sys: Long, tr: Long): Long = when (src) {
+        "sys" -> sys
+        "tr" -> tr
+        else -> ns
     }
 
     fun setQuota(c: Context, bytes: Long) {
@@ -951,6 +1116,9 @@ object QuotaCore {
             .putLong(KEY_QUOTA, q)
             .putLong(KEY_USED, q - r)
             .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_SYS, -1L)
+            .putLong(KEY_LAST_TR, -1L)
+            .putLong(KEY_LAST_POS, 0L)
             .putLong(KEY_LAST_AT, 0L)
             .putBoolean(KEY_MANUAL, true)
             .putLong(KEY_MANUAL_AT, System.currentTimeMillis())
@@ -959,7 +1127,12 @@ object QuotaCore {
     }
 
     fun setCounting(c: Context, on: Boolean) {
-        prefs(c).edit().putBoolean(KEY_COUNTING, on).putLong(KEY_LAST, -1L).apply()
+        prefs(c).edit()
+            .putBoolean(KEY_COUNTING, on)
+            .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_SYS, -1L)
+            .putLong(KEY_LAST_TR, -1L)
+            .apply()
         if (on) startService(c) else stopService(c)
     }
 
@@ -969,6 +1142,11 @@ object QuotaCore {
             .putString(KEY_DAILY, "{}")
             .putLong(KEY_USED, 0L)
             .putLong(KEY_LAST, -1L)
+            .putLong(KEY_LAST_SYS, -1L)
+            .putLong(KEY_LAST_TR, -1L)
+            .putLong(KEY_LAST_POS, 0L)
+            .putLong(KEY_SRC_SINCE, 0L)
+            .putString(KEY_SRC, "")
             .putLong(KEY_LAST_AT, 0L)
             .putString(KEY_MONTH, monthKey())
             .putString(KEY_CYCLE, dayKey(cycleStart(c)))
@@ -1091,6 +1269,12 @@ object QuotaCore {
             "manualStart" to p.getBoolean(KEY_MANUAL, false),
             "manualStartAt" to p.getLong(KEY_MANUAL_AT, 0L),
             "manualRemain" to p.getLong(KEY_MANUAL_REMAIN, -1L),
+            "src" to source(c),
+            "netEvents" to p.getLong(KEY_NET_EV, 0L),
+            "homeSession" to p.getBoolean(KEY_HOME_SESSION, false),
+            "svcAt" to p.getLong(KEY_SVC_AT, 0L),
+            "lastPosAt" to p.getLong(KEY_LAST_POS, 0L),
+            "srcSince" to p.getLong(KEY_SRC_SINCE, 0L),
             "uid" to Process.myUid(),
             "packageName" to c.packageName,
             "now" to nowMs

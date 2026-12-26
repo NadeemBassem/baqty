@@ -81,6 +81,10 @@ class QuotaState {
     required this.manualRemain,
     required this.uid,
     required this.packageName,
+    required this.src,
+    required this.netEvents,
+    required this.homeSession,
+    required this.svcAt,
   });
 
   final int usedBytes;
@@ -176,6 +180,19 @@ class QuotaState {
   final int uid;
   final String packageName;
 
+  /// المصدر الشغال دلوقتي: ns (عدادات أندرويد للواي فاي)، sys (عدادات واجهة
+  /// الواي فاي في النظام)، tr (إجمالي الجهاز كآخر حل).
+  final String src;
+
+  /// عدد مرات تغيّر شبكة الواي فاي من أول التثبيت.
+  final int netEvents;
+
+  /// اتأكدنا إن الشبكة الحالية هي شبكة البيت في الجلسة دي.
+  final bool homeSession;
+
+  /// آخر نبضة من الخدمة نفسها. ٠ معناها الخدمة مش شغالة.
+  final int svcAt;
+
   bool get hasRenewDay => renewDay >= 1 && renewDay <= 31;
 
   /// إجمالي قراية العدادات، أو -1 لو مش متاحة.
@@ -269,6 +286,10 @@ class QuotaState {
     manualRemain: -1,
     uid: 0,
     packageName: '',
+    src: 'ns',
+    netEvents: 0,
+    homeSession: false,
+    svcAt: 0,
   );
 
   factory QuotaState.fromMap(Map<dynamic, dynamic> m) {
@@ -357,6 +378,10 @@ class QuotaState {
       manualRemain: _asInt(m['manualRemain']),
       uid: _asInt(m['uid']),
       packageName: _asStr(m['packageName']),
+      src: _asStr(m['src']).isEmpty ? 'ns' : _asStr(m['src']),
+      netEvents: _asInt(m['netEvents']),
+      homeSession: _asBool(m['homeSession']),
+      svcAt: _asInt(m['svcAt']),
     );
   }
 }
@@ -380,6 +405,10 @@ class Baqty {
     } catch (_) {}
     return QuotaState.empty;
   }
+
+  /// نبضة عدّ من الواجهة — بتخلي الأرقام تتحرك والتطبيق مفتوح حتى لو
+  /// النظام وقّف الخدمة في الخلفية.
+  static Future<void> tick() => _call('tick', <String, dynamic>{});
 
   /// [remain] = -1 معناها مفيش «باقي منها»، فبنبدأ من صفر مستهلك.
   static Future<void> setQuota(int bytes, {int remain = -1}) =>

@@ -27,6 +27,15 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "state" -> result.success(QuotaCore.stateMap(this))
+                    // نبضة من الواجهة: لو الخدمة واقفة (ColorOS بيوقفها) الأرقام
+                    // لسه بتتحرك والتطبيق مفتوح، مش تفضل صفر.
+                    "tick" -> Thread {
+                        try {
+                            QuotaCore.tick(this)
+                        } catch (e: Exception) {
+                        }
+                        runOnUiThread { result.success(true) }
+                    }.start()
                     "setQuota" -> {
                         val bytes = (call.argument<Number>("bytes") ?: 0).toLong()
                         val remain = (call.argument<Number>("remain") ?: -1).toLong()

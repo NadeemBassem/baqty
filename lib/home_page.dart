@@ -65,6 +65,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_refreshing) return;
     _refreshing = true;
     try {
+      await Baqty.tick();
       final QuotaState? s = await Baqty.tryState();
       if (!mounted || s == null) return;
       final String sig = _sig(s);
@@ -620,7 +621,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_s.isHome && !_s.usageAccess) {
       return 'محتاجين إذن «الوصول للاستخدام» عشان نعدّ';
     }
-    if (_s.isHome && _s.rawError.isNotEmpty) {
+    if (_s.isHome && _s.rawError.isNotEmpty && _s.src == 'ns') {
       return 'قراية العدادات فشلت — التفاصيل في الإعدادات › التشخيص';
     }
     if (_s.isHome) {
@@ -980,6 +981,11 @@ class _SettingsPageState extends State<SettingsPage> {
           _diagRow('آخر قراية متخزنة',
               _s.lastCum < 0 ? 'لسه مفيش' : fmtBytes(_s.lastCum)),
           _diagRow('عدد النبضات', '${_s.ticks}'),
+          _diagRow('مصدر القراية', _srcLabel()),
+          _diagRow('آخر نبضة من الخدمة',
+              _s.svcAt == 0 ? 'الخدمة مش شغالة' : fmtClock(_s.svcAt)),
+          _diagRow('تغيّرات الشبكة', '${_s.netEvents}'),
+          _diagRow('شبكة البيت متأكدة', _s.homeSession ? 'أيوه' : 'لأ'),
           _diagRow('وقت آخر نبضة',
               _s.lastTickAt == 0 ? 'لسه مفيش' : fmtClock(_s.lastTickAt)),
           _diagRow('ساعة التشغيل', fmtDuration(_s.elapsedRealtime)),
@@ -1019,6 +1025,17 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  String _srcLabel() {
+    switch (_s.src) {
+      case 'sys':
+        return 'عدادات واي فاي النظام';
+      case 'tr':
+        return 'إجمالي الجهاز (احتياطي)';
+      default:
+        return 'عدادات أندرويد للواي فاي';
+    }
   }
 
   Widget _diagRow(String label, String value) {

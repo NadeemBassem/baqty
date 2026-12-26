@@ -87,8 +87,31 @@ class QuotaService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * فحص الراوتر كل شوية في الخلفية. العدّ نفسه بيمشي على آخر تأكيد، بس الفحص
+     * الدوري هو اللي بيكتشف لو بقينا على راوتر تاني.
+     */
+    private fun maybeProbe() {
+        try {
+            if (!QuotaCore.routerRegistered(this)) return
+            val now = System.currentTimeMillis()
+            if (now - QuotaCore.probeAt < 5 * 60 * 1000L) return
+            if (!QuotaCore.isWifiTransportActive(this)) return
+            val ip = QuotaCore.gatewayIp(this)
+            if (ip.isNotEmpty()) QuotaCore.probeRouter(ip, 1500)
+        } catch (e: Exception) {
+        }
+    }
+
     private fun step() {
+        maybeProbe()
         val home = QuotaCore.tick(this)
+        try {
+            QuotaCore.prefs(this).edit()
+                .putLong(QuotaCore.KEY_SVC_AT, System.currentTimeMillis())
+                .apply()
+        } catch (e: Exception) {
+        }
         lastHome = home
         val text = statusText(home)
         if (text != lastNotifText) {
@@ -250,6 +273,9 @@ class QuotaService : Service() {
         val now = System.currentTimeMillis()
         if (now - lastPoke < 2000L) return
         lastPoke = now
+        // تغيّر شبكة = العدّ بيتقطع هنا، وبنسجّل الحدث عشان النبضة اللي بعده
+        // متحسبش فترة مش عارفينها.
+        QuotaCore.noteNetworkEvent(this)
         worker.removeCallbacks(ticker)
         worker.removeCallbacks(probeOnce)
         worker.post(probeOnce)
