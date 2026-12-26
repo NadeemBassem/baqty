@@ -58,6 +58,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       s.probeOk, s.probeCode, s.probeTitle, s.probeServer, s.probeModel,
       s.probeRealm, s.probeSize, s.probePort, s.routerModel, s.ssidTransport,
       s.ssidWifiManager, s.ssidCallback, nets, s.daily.length, lastDay,
+      s.src, s.netEvents, s.homeSession, s.svcAt ~/ 60000,
     ].join('~');
   }
 
